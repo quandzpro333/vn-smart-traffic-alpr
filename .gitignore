@@ -9,8 +9,10 @@ __pycache__/
 venv/
 env/
 
-# Model Weights (keep .gitkeep)
+# Model Weights (keep .gitkeep and final trained weights)
 *.pt
+!weights/plate_seg_best.pt
+!weights/char_det_best.pt
 *.onnx
 *.engine
 
@@ -24,9 +26,11 @@ outputs/*
 !outputs/char_det_report/
 !outputs/char_det_report/*
 
-# Datasets & Videos
+# Datasets & Videos (keep tracked samples/)
 data/
 *.mp4
+!samples/
+!samples/test_1.mp4
 *.avi
 *.mov
 *.mkv

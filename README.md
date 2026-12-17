@@ -96,12 +96,34 @@ vn-smart-traffic-alpr/
 
 ---
 
-## 5. Cài đặt & Chạy Demo tại máy cá nhân
+## 5. Cài đặt & Chạy Demo (Không cần chạy lại Colab)
+
+Repository đã **đóng gói sẵn 2 file weights đã huấn luyện** (`weights/plate_seg_best.pt` ~5.8 MB và `weights/char_det_best.pt` ~5.2 MB) cùng dữ liệu test mẫu (`samples/sample_frame.png`, `samples/test_1.mp4`) để bạn bè/giảng viên có thể chạy thử ngay.
+
+### Cách 1 — Chạy nhanh tại máy cá nhân (Windows / macOS / Linux, Python 3.10–3.13)
 
 ```bash
+git clone https://github.com/quandzpro333/vn-smart-traffic-alpr.git
+cd vn-smart-traffic-alpr
 pip install -r requirements.txt
 streamlit run app.py
 ```
+
+* Trình duyệt sẽ mở tại `http://localhost:8501`.
+* Bạn có thể tích chọn **"⚡ Dùng ảnh mẫu / video mẫu có sẵn"** ngay trong giao diện để test 1-click *(lần đầu chạy phân tích video, Ultralytics sẽ tự tải thêm `yolo11n.pt` ~5.4 MB cho nhận diện phương tiện)*.
+
+### Cách 2 — Deploy miễn phí lên Streamlit Community Cloud (Mở link web test trực tiếp, tắt máy vẫn chạy)
+
+Repo đã cấu hình sẵn `packages.txt` (`libgl1`, `libglib2.0-0`, `ffmpeg`) và `requirements.txt` (`opencv-python-headless`) cho môi trường Linux Cloud:
+
+1. Bấm link Deploy nhanh: **[Deploy lên Streamlit Community Cloud](https://share.streamlit.io/deploy?repository=quandzpro333/vn-smart-traffic-alpr&branch=main&mainModule=app.py)** *(hoặc vào https://share.streamlit.io → Create app)*.
+2. Đăng nhập bằng tài khoản GitHub sở hữu repo, kiểm tra thông số:
+   * **Repository:** `quandzpro333/vn-smart-traffic-alpr`
+   * **Branch:** `main`
+   * **Main file path:** `app.py`
+3. Bấm **Deploy!** và chờ ~2–3 phút cài đặt thư viện. Sau đó gửi link `https://...streamlit.app` cho bạn bè dùng trực tiếp trên trình duyệt *(khuyên dùng clip ngắn 5–15 giây trên gói CPU miễn phí)*.
+
+### Kiểm thử & Đánh giá (Tùy chọn)
 
 Chạy kiểm thử tự động (Unit Tests):
 ```bash

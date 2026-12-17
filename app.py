@@ -20,6 +20,7 @@ from src.pipeline import SmartTrafficALPRPipeline
 PROJECT_ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = PROJECT_ROOT / "configs" / "config.yaml"
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+SAMPLES_DIR = PROJECT_ROOT / "samples"
 
 
 def _load_config() -> dict:
@@ -163,9 +164,17 @@ def main() -> None:
             type=["jpg", "jpeg", "png", "webp"],
             accept_multiple_files=True,
         )
-        if uploaded_imgs:
+        sample_img_path = SAMPLES_DIR / "sample_frame.png"
+        use_sample_img = False
+        if sample_img_path.exists():
+            use_sample_img = st.checkbox(
+                "⚡ Dùng ảnh mẫu giao thông VN có sẵn (`samples/sample_frame.png`)",
+                value=False,
+            )
+
+        if uploaded_imgs or use_sample_img:
             if cv2 is None:
-                st.error("Thiếu `opencv-python`. Hãy chạy `pip install -r requirements.txt` trong môi trường local.")
+                st.error("Thiếu `opencv-python-headless`. Hãy chạy `pip install -r requirements.txt` trong môi trường local.")
             elif not plate_weight_path.exists():
                 st.error(f"Không tìm thấy weights tại `{plate_weight_path}`. Hãy train từ Colab trước.")
             elif ocr_choice == "yolo_char" and not char_weight_path.exists():
@@ -189,11 +198,16 @@ def main() -> None:
                     pipeline = None
 
                 if pipeline is not None:
-                    for file_obj in uploaded_imgs:
+                    img_items: list[tuple[str, np.ndarray | None]] = []
+                    if use_sample_img:
+                        img_items.append((sample_img_path.name, cv2.imread(str(sample_img_path))))
+                    for file_obj in uploaded_imgs or []:
                         file_bytes = np.asarray(bytearray(file_obj.read()), dtype=np.uint8)
-                        img_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+                        img_items.append((file_obj.name, cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)))
+
+                    for img_name, img_bgr in img_items:
                         if img_bgr is None:
-                            st.warning(f"Không đọc được ảnh `{file_obj.name}`.")
+                            st.warning(f"Không đọc được ảnh `{img_name}`.")
                             continue
 
                         res = pipeline.process_image(
@@ -202,7 +216,7 @@ def main() -> None:
                             enable_enhancement=enable_enhancement,
                         )
 
-                        st.markdown(f"#### 📄 `{file_obj.name}` — Thời gian xử lý: `{res.latency_ms:.1f} ms`")
+                        st.markdown(f"#### 📄 `{img_name}` — Thời gian xử lý: `{res.latency_ms:.1f} ms`")
                         col_main, col_detail = st.columns([3, 2])
                         with col_main:
                             st.image(_bgr_to_rgb(res.annotated_bgr), caption="Ảnh gốc + Polygon 4 góc & Kết quả OCR", use_container_width=True)
@@ -231,6 +245,13 @@ def main() -> None:
             "Tải lên video giao thông (.mp4, .avi, .mov)",
             type=["mp4", "avi", "mov", "mkv"],
         )
+        sample_vid_path = SAMPLES_DIR / "test_1.mp4"
+        use_sample_vid = False
+        if sample_vid_path.exists():
+            use_sample_vid = st.checkbox(
+                "⚡ Dùng video mẫu giao thông VN có sẵn (`samples/test_1.mp4`)",
+                value=False,
+            )
         max_frames_opt = st.number_input(
             "Giới hạn số khung hình xử lý (0 = xử lý toàn bộ video)",
             min_value=0,
@@ -239,9 +260,9 @@ def main() -> None:
             step=50,
         )
 
-        if uploaded_vid is not None and st.button("🚀 Bắt đầu phân tích Video", type="primary"):
+        if (uploaded_vid is not None or use_sample_vid) and st.button("🚀 Bắt đầu phân tích Video", type="primary"):
             if cv2 is None:
-                st.error("Thiếu `opencv-python`. Hãy chạy `pip install -r requirements.txt`.")
+                st.error("Thiếu `opencv-python-headless`. Hãy chạy `pip install -r requirements.txt`.")
             elif not plate_weight_path.exists():
                 st.error(f"Không tìm thấy weights tại `{plate_weight_path}`.")
             elif ocr_choice == "yolo_char" and not char_weight_path.exists():
@@ -252,8 +273,11 @@ def main() -> None:
             else:
                 with tempfile.TemporaryDirectory() as tmp_dir:
                     tmp_path = Path(tmp_dir)
-                    in_video = tmp_path / uploaded_vid.name
-                    in_video.write_bytes(uploaded_vid.read())
+                    if uploaded_vid is not None:
+                        in_video = tmp_path / uploaded_vid.name
+                        in_video.write_bytes(uploaded_vid.read())
+                    else:
+                        in_video = sample_vid_path
 
                     run_out_dir = OUTPUTS_DIR / "last_video_run"
                     run_out_dir.mkdir(parents=True, exist_ok=True)
