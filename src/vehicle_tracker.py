@@ -62,6 +62,14 @@ class VehicleTracker:
             ) from exc
         self._model = YOLO(self.model_path)
 
+    def reset(self) -> None:
+        """Reset internal ByteTrack tracker state between independent videos."""
+        if self._model is None:
+            return
+        predictor = getattr(self._model, "predictor", None)
+        if predictor is not None and hasattr(predictor, "trackers"):
+            predictor.trackers = []
+
     def track_frame(self, frame_bgr: np.ndarray) -> list[TrackedVehicle]:
         """Run vehicle detection + ByteTrack tracking on a single BGR frame."""
         self._ensure_model()
@@ -78,16 +86,13 @@ class VehicleTracker:
             return []
 
         res = results[0]
-        if res.boxes is None or len(res.boxes) == 0:
+        if res.boxes is None or len(res.boxes) == 0 or res.boxes.id is None:
             return []
 
         boxes_xyxy = res.boxes.xyxy.cpu().numpy()
         confs = res.boxes.conf.cpu().numpy()
         cls_ids = res.boxes.cls.cpu().numpy().astype(int)
-        if res.boxes.id is not None:
-            track_ids = res.boxes.id.cpu().numpy().astype(int)
-        else:
-            track_ids = np.arange(1, len(boxes_xyxy) + 1, dtype=int)
+        track_ids = res.boxes.id.cpu().numpy().astype(int)
 
         tracked: list[TrackedVehicle] = []
         for bbox, conf, cid, tid in zip(boxes_xyxy, confs, cls_ids, track_ids):

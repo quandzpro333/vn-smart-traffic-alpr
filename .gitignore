@@ -10,15 +10,19 @@ venv/
 env/
 
 # Model Weights (keep .gitkeep)
-weights/*.pt
-weights/*.onnx
-weights/*.engine
+*.pt
+*.onnx
+*.engine
 
-# Outputs (keep .gitkeep and ablation reports)
+# Outputs (keep .gitkeep, ablation reports, and training report plots)
 outputs/*
 !outputs/.gitkeep
 !outputs/ablation_report.md
 !outputs/ablation_report.csv
+!outputs/plate_seg_report/
+!outputs/plate_seg_report/*
+!outputs/char_det_report/
+!outputs/char_det_report/*
 
 # Datasets & Videos
 data/

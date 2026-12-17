@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from src.char_sorter import CharDetection, sort_characters_vn
-from src.vn_plate_rules import normalize_vn_plate
+from src.vn_plate_rules import is_valid_vn_plate_format, normalize_vn_plate
 
 
 @dataclass
@@ -80,8 +81,11 @@ class YOLOCharacterOCR(BasePlateOCR):
         char_dets: list[CharDetection] = []
         for bbox_arr, conf, cid in zip(boxes, confs, cls_ids):
             label = str(names.get(int(cid), str(cid))).strip().upper()
+            clean_lbl = re.sub(r"[^A-Z0-9]", "", label)
+            if len(clean_lbl) != 1:
+                continue
             x1, y1, x2, y2 = [float(v) for v in bbox_arr]
-            char_dets.append(CharDetection(label=label, confidence=float(conf), bbox=(x1, y1, x2, y2)))
+            char_dets.append(CharDetection(label=clean_lbl, confidence=float(conf), bbox=(x1, y1, x2, y2)))
 
         raw_text, top_line, bottom_line, mean_conf = sort_characters_vn(char_dets, plate_type=plate_type)
 
@@ -105,11 +109,12 @@ class YOLOCharacterOCR(BasePlateOCR):
                 char_detections=char_dets,
             )
 
+        clean_raw = re.sub(r"[^A-Z0-9]", "", raw_text.upper())
         return OCRResult(
             raw_text=raw_text,
-            clean_text=raw_text,
-            formatted_text=raw_text,
-            is_valid=False,
+            clean_text=clean_raw,
+            formatted_text=clean_raw,
+            is_valid=is_valid_vn_plate_format(raw_text),
             category="raw",
             confidence=mean_conf,
             top_line=top_line,
@@ -162,11 +167,12 @@ class FastPlateOCRBackend(BasePlateOCR):
                 confidence=0.85 if norm.is_valid else 0.5,
             )
 
+        clean_raw = re.sub(r"[^A-Z0-9]", "", raw_text.upper())
         return OCRResult(
             raw_text=raw_text,
-            clean_text=raw_text,
-            formatted_text=raw_text,
-            is_valid=False,
+            clean_text=clean_raw,
+            formatted_text=clean_raw,
+            is_valid=is_valid_vn_plate_format(raw_text),
             category="raw",
             confidence=0.75 if raw_text else 0.0,
         )

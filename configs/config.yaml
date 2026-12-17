@@ -30,6 +30,8 @@ voting:
   valid_bonus: 1.5
   invalid_weight: 0.5
   min_plate_area: 400
+  lock_skip_votes: 8
+  lock_skip_conf: 0.85
 
 counting:
   line_y_ratio: 0.62

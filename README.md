@@ -62,15 +62,15 @@ vn-smart-traffic-alpr/
 
 ---
 
-## 3. Hướng dẫn huấn luyện trên Google Colab (GPU T4)
+## 3. Hướng dẫn huấn luyện trên Google Colab (GPU T4 / L4)
 
-1. Mở [notebooks/01_train_plate_seg_colab.ipynb](notebooks/01_train_plate_seg_colab.ipynb) trên Google Colab (bật GPU T4):
-   - Tải bộ *Vietnam License Plate Segment Datasets* (5.000 ảnh có polygon `LpD` / `LpV`).
-   - Huấn luyện `yolo11n-seg.pt` với augmentation `perspective=0.0005`.
+1. Mở [notebooks/01_train_plate_seg_colab.ipynb](notebooks/01_train_plate_seg_colab.ipynb) trên Google Colab (bật GPU **T4** hoặc **L4**):
+   - Tự động tải bộ *Vietnam License Plate Segment Datasets* (`duydieunguyen/licenseplates`) qua `kagglehub` (hoặc dùng file zip trên Drive).
+   - Huấn luyện `yolo11n-seg.pt` với augmentation `perspective=0.0005` trong 80 epochs.
    - Lấy file `plate_seg_best.pt` từ Google Drive (`MyDrive/vn-smart-traffic-alpr/`).
 2. Mở [notebooks/02_train_char_det_colab.ipynb](notebooks/02_train_char_det_colab.ipynb) trên Google Colab:
-   - Tải bộ ký tự biển số VN từ Roboflow hoặc Kaggle.
-   - Huấn luyện `yolo11n.pt` (nhớ giữ nguyên `fliplr=0.0`, `flipud=0.0`).
+   - Tự động tải bộ dữ liệu YOLO phát hiện 30 lớp ký tự biển số VN (3.833 ảnh, 3.066 train / 767 val) qua `vn-plate-chars.zip` trên Drive hoặc `gdown` (cũng hỗ trợ Roboflow API / Kaggle).
+   - Huấn luyện `yolo11n.pt` trong 80 epochs (giữ nguyên `fliplr=0.0`, `flipud=0.0`).
    - Lấy file `char_det_best.pt` từ Google Drive.
 3. Chép 2 file vừa tải vào thư mục `weights/`:
    - `weights/plate_seg_best.pt`
@@ -78,7 +78,25 @@ vn-smart-traffic-alpr/
 
 ---
 
-## 4. Cài đặt & Chạy Demo tại máy cá nhân
+## 4. Kết quả huấn luyện thực tế (Colab L4 GPU — 80 epochs)
+
+| Mô hình | Dữ liệu | Thời gian | Precision | Recall | mAP@50 | mAP@50-95 |
+|---|---|---:|---:|---:|---:|---:|
+| **Model 1 — Tách 4 góc biển số (`YOLO11n-seg`)** | `duydieunguyen/licenseplates` (3.433 train / 1.145 val) | ~31.7 phút | 99.05% | 98.70% | **98.92%** (Box & Mask) | **89.94%** (Box) / **85.87%** (Mask) |
+| **Model 2 — Nhận diện 30 ký tự VN (`YOLO11n`)** | Vietnamese Plate OCR YOLO (3.066 train / 767 val) | ~7.9 phút | 98.09% | 97.33% | **98.31%** (đỉnh **98.55%**) | **74.58%** (đỉnh **75.17%**) |
+
+### Minh họa kết quả trên tập Validation
+| Phân đoạn 4 góc biển số (`BSD` / `BSV`) | Nhận diện ký tự trên biển đã cắt/kéo phẳng |
+|---|---|
+| ![Plate Seg Val](outputs/plate_seg_report/val_batch1_pred.jpg) | ![Char Det Val](outputs/char_det_report/val_batch0_pred.jpg) |
+
+| Đường cong huấn luyện Model 1 (`YOLO11n-seg`) | Đường cong huấn luyện Model 2 (`YOLO11n`) |
+|---|---|
+| ![Plate Seg Results](outputs/plate_seg_report/results.svg) | ![Char Det Results](outputs/char_det_report/results.svg) |
+
+---
+
+## 5. Cài đặt & Chạy Demo tại máy cá nhân
 
 ```bash
 pip install -r requirements.txt
@@ -97,7 +115,7 @@ python scripts/evaluate.py --labels-csv data/test_labels.csv --ablation
 
 ---
 
-## 5. Gợi ý bố cục Báo cáo Đồ án môn học (5 Chương)
+## 6. Gợi ý bố cục Báo cáo Đồ án môn học (5 Chương)
 
 1. **Chương 1 — Tổng quan & Đặt vấn đề:** Đặc thù biển số VN (1 dòng, 2 dòng, góc quay nghiêng của camera giao thông) và hạn chế của crop chữ nhật thông thường.
 2. **Chương 2 — Cơ sở lý thuyết:** YOLO11n-seg (Instance Segmentation), Perspective Transform, ByteTrack, quy tắc phân dòng ký tự và Multi-frame Temporal Voting.

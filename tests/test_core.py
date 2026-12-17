@@ -24,9 +24,10 @@ from src.geometry import (
     order_quad_points,
 )
 from src.metrics import compute_cer, evaluate_predictions, format_ablation_markdown, levenshtein_distance
+from src.ocr import YOLOCharacterOCR
 from src.plate_detector import DetectedPlate, PlateSegmentDetector
-from src.vehicle_tracker import TrackedVehicle
-from src.vn_plate_rules import is_valid_vn_province, normalize_vn_plate
+from src.vehicle_tracker import TrackedVehicle, VehicleTracker
+from src.vn_plate_rules import TO_LETTER, is_valid_vn_plate_format, is_valid_vn_province, normalize_vn_plate
 from src.voting import PlateObservation, TrackPlateVoter
 
 
@@ -65,6 +66,8 @@ def test_infer_plate_layout_and_sharpness():
     assert infer_plate_layout(square_quad) == "2line"
     assert infer_plate_layout(square_quad, class_hint="LpD") == "1line"
     assert infer_plate_layout(wide_quad, class_hint="LpV") == "2line"
+    assert infer_plate_layout(square_quad, class_hint="BSD") == "1line"
+    assert infer_plate_layout(wide_quad, class_hint="BSV") == "2line"
 
     # Sharp checkerboard vs smooth constant image
     sharp_img = np.zeros((32, 32), dtype=np.uint8)
@@ -277,3 +280,156 @@ def test_colab_notebooks_valid_json_and_python_syntax():
             code = "".join(lines)
             if code.strip():
                 ast.parse(code)
+
+
+def test_vn_plate_rules_strict_format_and_extended_cases():
+    assert TO_LETTER["1"] == "L"
+    assert is_valid_vn_plate_format("30A-123.45")
+    assert not is_valid_vn_plate_format("3OA12345")
+    assert not is_valid_vn_plate_format("30I12345")
+
+    car_1line_8 = normalize_vn_plate("30112345", plate_type="1line")
+    assert car_1line_8.is_valid
+    assert car_1line_8.formatted_text == "30L-123.45"
+    assert car_1line_8.category == "car_5digit"
+
+    car_ld = normalize_vn_plate("30LD12345", plate_type="1line", vehicle_class="car")
+    assert car_ld.is_valid
+    assert car_ld.formatted_text == "30LD-123.45"
+    assert car_ld.category == "car_special_5digit"
+
+    moto_md = normalize_vn_plate("29MD112345", plate_type="2line", vehicle_class="motorcycle")
+    assert moto_md.is_valid
+    assert moto_md.formatted_text == "29MD1-123.45"
+    assert moto_md.category == "motorbike_electric_5digit"
+
+
+def test_line_crossing_on_line_fast_and_diagonal():
+    counter = LineCrossingCounter(p1=(10.0, 100.0), p2=(300.0, 100.0), span_margin=20.0)
+    # Vehicle lands exactly on y=100 on intermediate frame -> must still count crossing
+    assert counter.update(1, "car", (150.0, 80.0), frame_idx=0) is None
+    assert counter.update(1, "car", (150.0, 100.0), frame_idx=1) is None
+    assert counter.update(1, "car", (150.0, 120.0), frame_idx=2) == "IN"
+
+    # Fast vehicle jumping 200px in a single frame
+    assert counter.update(2, "truck", (120.0, 20.0), frame_idx=3) is None
+    assert counter.update(2, "truck", (120.0, 220.0), frame_idx=4) == "IN"
+
+    # Diagonal line crossing inside vs outside segment span
+    diag = LineCrossingCounter(p1=(0.0, 0.0), p2=(200.0, 200.0), span_margin=10.0)
+    assert diag.update(10, "car", (50.0, 150.0), frame_idx=0) is None
+    assert diag.update(10, "car", (150.0, 50.0), frame_idx=1) == "OUT"
+    assert diag.update(11, "car", (300.0, 400.0), frame_idx=0) is None
+    assert diag.update(11, "car", (400.0, 300.0), frame_idx=1) is None
+
+
+def test_sort_characters_rescues_misclassified_2line():
+    dets_2line = [
+        CharDetection("2", 0.94, (20, 18, 50, 68)),
+        CharDetection("9", 0.96, (65, 20, 95, 70)),
+        CharDetection("B", 0.95, (110, 22, 140, 72)),
+        CharDetection("1", 0.93, (155, 24, 185, 74)),
+        CharDetection("1", 0.90, (25, 90, 55, 140)),
+        CharDetection("2", 0.89, (60, 91, 90, 141)),
+        CharDetection("3", 0.92, (95, 92, 125, 142)),
+        CharDetection("4", 0.93, (130, 94, 160, 144)),
+        CharDetection("5", 0.91, (165, 96, 195, 146)),
+    ]
+    full, top, bot, _ = sort_characters_vn(dets_2line, plate_type="1line")
+    assert top == "29B1"
+    assert bot == "12345"
+    assert full == "29B112345"
+
+    # True 1-line plate with slight vertical jitter stays 1-line
+    dets_1line_jitter = [
+        CharDetection("3", 0.92, (20, 20, 45, 70)),
+        CharDetection("0", 0.91, (55, 24, 80, 74)),
+        CharDetection("A", 0.90, (90, 19, 115, 69)),
+        CharDetection("1", 0.88, (130, 25, 155, 75)),
+        CharDetection("2", 0.89, (165, 22, 190, 72)),
+    ]
+    full_1, top_1, bot_1, _ = sort_characters_vn(dets_1line_jitter, plate_type="1line")
+    assert full_1 == "30A12"
+    assert bot_1 == ""
+
+
+def test_track_plate_voter_position_wise_and_skip_ocr():
+    voter = TrackPlateVoter(min_votes=2)
+    crop = np.zeros((24, 32, 3), dtype=np.uint8)
+
+    # 3 frames each with 1 different single-char error (each marked invalid or conflicting)
+    voter.update(1, PlateObservation("30A12346", "30A-123.46", 0.90, 150.0, False, frame_idx=0, plate_type="1line"), crop)
+    voter.update(1, PlateObservation("80A12345", "80A-123.45", 0.88, 140.0, False, frame_idx=1, plate_type="1line"), crop)
+    voter.update(1, PlateObservation("30A12845", "30A-128.45", 0.89, 160.0, False, frame_idx=2, plate_type="1line"), crop)
+
+    summary = voter.resolve(1)
+    assert summary is not None
+    assert summary.is_valid
+    assert summary.clean_plate == "30A12345"
+    assert summary.locked_plate == "30A-123.45"
+
+    # should_skip_ocr triggers only once lock_votes & min_conf are met
+    assert not voter.should_skip_ocr(1, lock_votes=4, min_conf=0.80)
+    assert voter.should_skip_ocr(1, lock_votes=3, min_conf=0.80)
+
+
+def test_match_plates_to_vehicles_padded_motorcycle_fallback():
+    moto = TrackedVehicle(track_id=7, class_id=3, class_name="motorcycle", confidence=0.9, bbox=(100, 100, 200, 260))
+    dummy = np.zeros((10, 10, 3), dtype=np.uint8)
+    quad = np.array([[125, 250], [175, 250], [175, 290], [125, 290]], dtype=np.float32)
+    plate = DetectedPlate(
+        bbox=(125, 250, 175, 290),
+        polygon=quad,
+        corners_4pt=quad,
+        plate_type="2line",
+        confidence=0.85,
+        warped_plate=dummy,
+        raw_crop=dummy,
+        enhanced_plate=dummy,
+    )
+
+    PlateSegmentDetector.match_plates_to_vehicles([plate], [moto], min_ioa=0.5, pad_ratio=0.15)
+    assert plate.vehicle_track_id == 7
+    assert plate.vehicle_class == "motorcycle"
+
+
+def test_ocr_raw_mode_valid_format_and_tracker_reset():
+    class _DummyTensor:
+        def __init__(self, arr):
+            self._arr = np.asarray(arr)
+        def cpu(self):
+            return self
+        def numpy(self):
+            return self._arr
+
+    class _DummyBoxes:
+        def __init__(self, text_chars):
+            self.xyxy = _DummyTensor([[i * 20, 10, i * 20 + 15, 50] for i in range(len(text_chars))])
+            self.conf = _DummyTensor([0.95] * len(text_chars))
+            self.cls = _DummyTensor(list(range(len(text_chars))))
+        def __len__(self):
+            return len(self.cls._arr)
+
+    class _DummyModel:
+        def __init__(self, chars):
+            self.chars = chars
+        def predict(self, img, conf=0.35, verbose=False):
+            res = type("Res", (), {
+                "boxes": _DummyBoxes(self.chars),
+                "names": {i: ch for i, ch in enumerate(self.chars)},
+            })()
+            return [res]
+
+    ocr = YOLOCharacterOCR()
+    ocr._model = _DummyModel(["3", "0", "A", "-", "1", "2", "3", "4", "5"])
+    raw_valid = ocr.read_plate(np.zeros((64, 200, 3), dtype=np.uint8), plate_type="1line", apply_vn_rules=False)
+    assert raw_valid.clean_text == "30A12345"
+    assert raw_valid.is_valid is True
+
+    ocr._model = _DummyModel(["3", "O", "A", "1", "2", "3", "4", "5"])
+    raw_invalid = ocr.read_plate(np.zeros((64, 200, 3), dtype=np.uint8), plate_type="1line", apply_vn_rules=False)
+    assert raw_invalid.clean_text == "3OA12345"
+    assert raw_invalid.is_valid is False
+
+    tracker = VehicleTracker()
+    tracker.reset()  # Safe when _model is None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 
@@ -32,15 +33,27 @@ class LineCrossingCounter:
         x2, y2 = self.p2
         return (x2 - x1) * (pt[1] - y1) - (y2 - y1) * (pt[0] - x1)
 
-    def _within_segment_span(self, pt_a: tuple[float, float], pt_b: tuple[float, float]) -> bool:
-        min_x = min(self.p1[0], self.p2[0]) - self.span_margin
-        max_x = max(self.p1[0], self.p2[0]) + self.span_margin
-        min_y = min(self.p1[1], self.p2[1]) - self.span_margin
-        max_y = max(self.p1[1], self.p2[1]) + self.span_margin
+    def _crossing_within_segment(
+        self,
+        prev: tuple[float, float],
+        curr: tuple[float, float],
+        s_prev: float,
+        s_curr: float,
+    ) -> bool:
+        denom = abs(s_prev) + abs(s_curr)
+        if denom <= 1e-9:
+            return False
+        alpha = abs(s_prev) / denom
+        ix = prev[0] + alpha * (curr[0] - prev[0])
+        iy = prev[1] + alpha * (curr[1] - prev[1])
 
-        mid_x = 0.5 * (pt_a[0] + pt_b[0])
-        mid_y = 0.5 * (pt_a[1] + pt_b[1])
-        return (min_x <= mid_x <= max_x) and (min_y <= mid_y <= max_y)
+        dx = self.p2[0] - self.p1[0]
+        dy = self.p2[1] - self.p1[1]
+        seg_len = math.hypot(dx, dy)
+        if seg_len <= 1e-6:
+            return False
+        proj = ((ix - self.p1[0]) * dx + (iy - self.p1[1]) * dy) / seg_len
+        return -self.span_margin <= proj <= seg_len + self.span_margin
 
     def update(
         self,
@@ -52,6 +65,10 @@ class LineCrossingCounter:
     ) -> str | None:
         """Update position of a tracked vehicle; return 'IN' or 'OUT' on first crossing."""
         curr = (float(point[0]), float(point[1]))
+        s_curr = self._signed_side(curr)
+        if abs(s_curr) <= 1e-6:
+            return None
+
         prev = self._last_points.get(track_id)
         self._last_points[track_id] = curr
 
@@ -59,14 +76,12 @@ class LineCrossingCounter:
             return None
 
         s_prev = self._signed_side(prev)
-        s_curr = self._signed_side(curr)
-
-        if s_prev == 0.0 or s_curr == 0.0:
+        if abs(s_prev) <= 1e-6:
             return None
 
-        if (s_prev < 0.0 < s_curr) and self._within_segment_span(prev, curr):
+        if (s_prev < 0.0 < s_curr) and self._crossing_within_segment(prev, curr, s_prev, s_curr):
             direction = "IN"
-        elif (s_prev > 0.0 > s_curr) and self._within_segment_span(prev, curr):
+        elif (s_prev > 0.0 > s_curr) and self._crossing_within_segment(prev, curr, s_prev, s_curr):
             direction = "OUT"
         else:
             return None

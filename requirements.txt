@@ -6,6 +6,8 @@ pandas>=2.0.0
 pyyaml>=6.0
 streamlit>=1.35.0
 pytest>=8.0.0
+imageio-ffmpeg>=0.5.1
+lap>=0.5.12
 
 # Optional OCR backends / ONNX acceleration:
 # fast-plate-ocr>=1.0.0

@@ -98,13 +98,16 @@ def extract_quad_from_polygon(
 
     if cv2 is not None:
         hull = cv2.convexHull(pts).reshape(-1, 2)
+        hull_area = float(cv2.contourArea(hull))
         peri = float(cv2.arcLength(hull, True))
         if peri > 0:
             for eps in (0.015, 0.02, 0.03, 0.04, 0.06, 0.08, 0.10, 0.12):
                 approx = cv2.approxPolyDP(hull, eps * peri, True).reshape(-1, 2)
-                if len(approx) == 4:
+                if len(approx) == 4 and (hull_area <= 0 or float(cv2.contourArea(approx)) >= 0.6 * hull_area):
                     return order_quad_points(approx)
-        return approximate_quad_numpy(hull)
+        rect = cv2.minAreaRect(hull)
+        box = cv2.boxPoints(rect)
+        return order_quad_points(box)
 
     return approximate_quad_numpy(pts)
 
@@ -117,9 +120,9 @@ def infer_plate_layout(
     """Infer '1line' vs '2line' Vietnamese plate layout from class hint or quad geometry."""
     if class_hint:
         hint = class_hint.strip().lower()
-        if hint in {"lpd", "1line", "1-line", "one_line"}:
+        if hint in {"lpd", "bsd", "1line", "1-line", "one_line"}:
             return "1line"
-        if hint in {"lpv", "2line", "2-line", "two_line"}:
+        if hint in {"lpv", "bsv", "2line", "2-line", "two_line"}:
             return "2line"
 
     ordered = order_quad_points(corners)

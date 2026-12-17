@@ -109,10 +109,17 @@ class PlateSegmentDetector:
             corners_4pt = extract_quad_from_polygon(raw_poly, bbox=bbox)
             polygon = raw_poly if raw_poly is not None else corners_4pt.copy()
 
-            cls_hint = self.plate_classes.get(int(cid)) or str(model_names.get(int(cid), ""))
+            raw_model_name = str(model_names.get(int(cid), "")).strip()
+            known_layout_hints = {"lpd", "lpv", "bsd", "bsv", "1line", "2line", "1-line", "2-line", "one_line", "two_line"}
+            if raw_model_name.lower() in known_layout_hints:
+                cls_hint: str | None = raw_model_name
+            elif raw_model_name and not raw_model_name.isdigit():
+                cls_hint = None
+            else:
+                cls_hint = self.plate_classes.get(int(cid))
             plate_type = infer_plate_layout(
                 corners_4pt,
-                class_hint=cls_hint if cls_hint else None,
+                class_hint=cls_hint,
                 aspect_threshold=self.aspect_ratio_threshold,
             )
 
@@ -149,6 +156,7 @@ class PlateSegmentDetector:
         plates: list[DetectedPlate],
         vehicles: list[TrackedVehicle],
         min_ioa: float = 0.5,
+        pad_ratio: float = 0.12,
     ) -> None:
         """Associate each detected plate with the best-matching tracked vehicle by IoA."""
         for plate in plates:
@@ -174,6 +182,29 @@ class PlateSegmentDetector:
                 if score > best_score:
                     best_score = score
                     best_vehicle = veh
+
+            if best_vehicle is None and pad_ratio > 0.0:
+                for veh in vehicles:
+                    vx1, vy1, vx2, vy2 = veh.bbox
+                    vw = max(0.0, vx2 - vx1)
+                    vh = max(0.0, vy2 - vy1)
+                    pad_x = vw * pad_ratio
+                    pad_y_top = vh * pad_ratio
+                    pad_y_bot = vh * (pad_ratio * 1.5 if veh.class_name == "motorcycle" else pad_ratio)
+
+                    ix1 = max(px1, vx1 - pad_x)
+                    iy1 = max(py1, vy1 - pad_y_top)
+                    ix2 = min(px2, vx2 + pad_x)
+                    iy2 = min(py2, vy2 + pad_y_bot)
+                    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+                    ioa = inter / p_area
+                    if ioa < min_ioa:
+                        continue
+
+                    score = (round(ioa, 4), -veh.area)
+                    if score > best_score:
+                        best_score = score
+                        best_vehicle = veh
 
             if best_vehicle is not None:
                 plate.vehicle_track_id = best_vehicle.track_id

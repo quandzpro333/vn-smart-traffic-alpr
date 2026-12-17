@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,6 +60,52 @@ class VideoAnalysisResult:
     processing_fps: float
     totals: dict[str, int]
     vehicle_records: list[dict]
+    video_codec: str = "unknown"
+    is_h264: bool = False
+
+
+def _transcode_to_h264(video_path: Path) -> bool:
+    """Transcode an OpenCV output video to browser-compatible H.264 if ffmpeg is available."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin is None:
+        try:
+            import imageio_ffmpeg
+
+            ffmpeg_bin = imageio_ffmpeg.get_ffmpeg_exe()
+        except Exception:
+            ffmpeg_bin = None
+    if not ffmpeg_bin:
+        return False
+
+    tmp_out = video_path.with_suffix(".h264.mp4")
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(video_path),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "23",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(tmp_out),
+    ]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True)
+        if tmp_out.exists() and tmp_out.stat().st_size > 0:
+            tmp_out.replace(video_path)
+            return True
+    except Exception:
+        pass
+    finally:
+        if tmp_out.exists():
+            tmp_out.unlink(missing_ok=True)
+    return False
 
 
 def _draw_image_annotations(
@@ -159,6 +207,26 @@ class SmartTrafficALPRPipeline:
         selected_backend = ocr_backend or models_cfg.get("ocr_backend", "yolo_char")
         self.ocr: BasePlateOCR = create_ocr_backend(selected_backend, config)
 
+    def update_runtime_params(
+        self,
+        vehicle_conf: float | None = None,
+        plate_conf: float | None = None,
+        char_conf: float | None = None,
+        enable_warp: bool | None = None,
+        enable_enhancement: bool | None = None,
+    ) -> None:
+        """Update inference thresholds and geometry flags without reloading model weights."""
+        if vehicle_conf is not None:
+            self.vehicle_tracker.conf = float(vehicle_conf)
+        if plate_conf is not None:
+            self.plate_detector.conf = float(plate_conf)
+        if char_conf is not None and hasattr(self.ocr, "conf"):
+            self.ocr.conf = float(char_conf)
+        if enable_warp is not None:
+            self.plate_detector.enable_warp = bool(enable_warp)
+        if enable_enhancement is not None:
+            self.plate_detector.enable_enhancement = bool(enable_enhancement)
+
     def process_image(
         self,
         image_bgr: np.ndarray,
@@ -238,6 +306,8 @@ class SmartTrafficALPRPipeline:
             valid_bonus=float(vote_cfg.get("valid_bonus", 1.5)),
             invalid_weight=float(vote_cfg.get("invalid_weight", 0.5)),
         )
+        lock_skip_votes = int(vote_cfg.get("lock_skip_votes", 8))
+        lock_skip_conf = float(vote_cfg.get("lock_skip_conf", 0.85))
 
         out_path = Path(output_video_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -247,17 +317,20 @@ class SmartTrafficALPRPipeline:
         csv_out.parent.mkdir(parents=True, exist_ok=True)
 
         writer = None
+        used_fourcc = "unknown"
         for fourcc_str in ("avc1", "mp4v"):
             fourcc = cv2.VideoWriter_fourcc(*fourcc_str)
             candidate = cv2.VideoWriter(str(out_path), fourcc, fps, (width, height))
             if candidate.isOpened():
                 writer = candidate
+                used_fourcc = fourcc_str
                 break
             candidate.release()
         if writer is None:
             cap.release()
             raise RuntimeError("Không thể khởi tạo VideoWriter để xuất video đầu ra.")
 
+        self.vehicle_tracker.reset()
         vehicle_meta: dict[int, dict] = {}
         frame_idx = 0
         t_start = time.perf_counter()
@@ -300,6 +373,12 @@ class SmartTrafficALPRPipeline:
                 for plate in plates:
                     if plate.vehicle_track_id is None:
                         continue
+                    if voter.should_skip_ocr(
+                        plate.vehicle_track_id,
+                        lock_votes=lock_skip_votes,
+                        min_conf=lock_skip_conf,
+                    ):
+                        continue
                     ocr_res = self.ocr.read_plate(
                         plate.enhanced_plate,
                         plate_type=plate.plate_type,
@@ -316,6 +395,7 @@ class SmartTrafficALPRPipeline:
                         is_valid=ocr_res.is_valid,
                         frame_idx=frame_idx,
                         plate_type=plate.plate_type,
+                        vehicle_class=plate.vehicle_class,
                     )
                     voter.update(plate.vehicle_track_id, obs, warped_crop=plate.warped_plate)
 
@@ -328,6 +408,13 @@ class SmartTrafficALPRPipeline:
         finally:
             cap.release()
             writer.release()
+
+        is_h264 = used_fourcc == "avc1"
+        final_codec = used_fourcc
+        if not is_h264 and out_path.exists():
+            if _transcode_to_h264(out_path):
+                is_h264 = True
+                final_codec = "h264"
 
         elapsed = max(time.perf_counter() - t_start, 1e-6)
         summaries: dict[int, TrackPlateSummary] = voter.get_all_summaries()
@@ -368,4 +455,6 @@ class SmartTrafficALPRPipeline:
             processing_fps=frame_idx / elapsed,
             totals=counter.get_totals(),
             vehicle_records=records,
+            video_codec=final_codec,
+            is_h264=is_h264,
         )

@@ -76,7 +76,7 @@ def sort_characters_vn(
 
     mean_conf = float(np.mean([d.confidence for d in filtered]))
 
-    if len(filtered) <= 3 or plate_type == "1line":
+    if len(filtered) <= 3:
         ordered = sorted(filtered, key=lambda d: d.xc)
         text = "".join(d.label for d in ordered)
         return text, text, "", mean_conf
@@ -96,7 +96,12 @@ def sort_characters_vn(
         if np.any(~top_mask):
             c_bot = float(ycs[~top_mask].mean())
 
-    sep_ratio = 0.30 if plate_type == "2line" else 0.45
+    if plate_type == "2line":
+        sep_ratio = 0.30
+    elif plate_type == "1line":
+        sep_ratio = 0.85
+    else:
+        sep_ratio = 0.45
     has_two_lines = abs(c_bot - c_top) > sep_ratio * med_h and np.any(top_mask) and np.any(~top_mask)
 
     if not has_two_lines:

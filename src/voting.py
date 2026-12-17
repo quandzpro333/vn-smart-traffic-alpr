@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 import numpy as np
+
+from src.vn_plate_rules import normalize_vn_plate
 
 
 @dataclass
@@ -19,6 +21,7 @@ class PlateObservation:
     is_valid: bool
     frame_idx: int
     plate_type: str = "2line"
+    vehicle_class: str | None = None
 
 
 @dataclass
@@ -111,6 +114,11 @@ class TrackPlateVoter:
         best_crop = best_crop_info[2] if best_crop_info is not None else None
         best_sharp = max(o.sharpness for o in obs_list)
 
+        if (not valid_by_clean[winner] or (win_votes < self.min_votes and len(obs_list) >= 3)):
+            pos_summary = self._resolve_position_wise(track_id, obs_list, best_crop, best_sharp)
+            if pos_summary is not None:
+                return pos_summary
+
         return TrackPlateSummary(
             track_id=track_id,
             locked_plate=formatted_by_clean[winner],
@@ -125,6 +133,78 @@ class TrackPlateVoter:
             first_frame=obs_list[0].frame_idx,
             last_frame=obs_list[-1].frame_idx,
         )
+
+    def _resolve_position_wise(
+        self,
+        track_id: int,
+        obs_list: list[PlateObservation],
+        best_crop: np.ndarray | None,
+        best_sharp: float,
+    ) -> TrackPlateSummary | None:
+        groups: dict[int, list[PlateObservation]] = defaultdict(list)
+        for obs in obs_list:
+            if len(obs.clean_text) in {7, 8, 9, 10}:
+                groups[len(obs.clean_text)].append(obs)
+
+        eligible = [grp for grp in groups.values() if len(grp) >= 3]
+        if not eligible:
+            return None
+
+        def _group_rank(grp: list[PlateObservation]) -> tuple[int, float]:
+            weight_sum = sum(
+                float(o.confidence) * (1.0 + min(max(o.sharpness, 0.0) / 500.0, 1.0))
+                for o in grp
+            )
+            return (len(grp), weight_sum)
+
+        best_group = max(eligible, key=_group_rank)
+        target_len = len(best_group[0].clean_text)
+
+        reconstructed: list[str] = []
+        for pos in range(target_len):
+            char_scores: dict[str, float] = defaultdict(float)
+            for obs in best_group:
+                sharp_factor = 1.0 + min(max(obs.sharpness, 0.0) / 500.0, 1.0)
+                char_scores[obs.clean_text[pos]] += float(obs.confidence) * sharp_factor
+            best_ch = max(char_scores.keys(), key=lambda c: char_scores[c])
+            reconstructed.append(best_ch)
+
+        raw_consensus = "".join(reconstructed)
+        maj_plate_type = Counter(o.plate_type for o in best_group).most_common(1)[0][0]
+        veh_classes = [o.vehicle_class for o in best_group if o.vehicle_class]
+        maj_veh_class = Counter(veh_classes).most_common(1)[0][0] if veh_classes else None
+
+        norm = normalize_vn_plate(
+            raw_consensus,
+            plate_type=maj_plate_type,
+            vehicle_class=maj_veh_class,
+        )
+        if not norm.is_valid:
+            return None
+
+        return TrackPlateSummary(
+            track_id=track_id,
+            locked_plate=norm.formatted_text,
+            clean_plate=norm.clean_text,
+            confidence=float(np.mean([o.confidence for o in best_group])),
+            votes=len(best_group),
+            total_observations=len(obs_list),
+            is_valid=True,
+            is_locked=len(best_group) >= self.min_votes,
+            best_sharpness=best_sharp,
+            best_crop=best_crop,
+            first_frame=obs_list[0].frame_idx,
+            last_frame=obs_list[-1].frame_idx,
+        )
+
+    def should_skip_ocr(self, track_id: int, lock_votes: int = 8, min_conf: float = 0.85) -> bool:
+        """Return True if track_id already reached high-confidence valid consensus and has a saved crop."""
+        if lock_votes <= 0 or track_id not in self._best_crops:
+            return False
+        summary = self.resolve(track_id)
+        if summary is None:
+            return False
+        return summary.is_valid and summary.votes >= lock_votes and summary.confidence >= min_conf
 
     def get_all_summaries(self) -> dict[int, TrackPlateSummary]:
         """Return resolved summaries for all seen vehicle track_ids."""

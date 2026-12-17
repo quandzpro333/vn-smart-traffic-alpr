@@ -38,6 +38,57 @@ def _resolve_path(rel_or_abs: str) -> Path:
     return p if p.is_absolute() else (PROJECT_ROOT / p)
 
 
+@st.cache_resource(show_spinner="Đang nạp mô hình YOLO/OCR vào bộ nhớ...")
+def _load_pipeline(
+    vehicle_model: str,
+    plate_seg_model: str,
+    char_det_model: str,
+    ocr_backend: str,
+    fast_plate_ocr_model: str,
+    _base_config: dict,
+) -> SmartTrafficALPRPipeline:
+    cfg = {
+        **_base_config,
+        "models": {
+            **_base_config.get("models", {}),
+            "vehicle_model": vehicle_model,
+            "plate_seg_model": plate_seg_model,
+            "char_det_model": char_det_model,
+            "ocr_backend": ocr_backend,
+            "fast_plate_ocr_model": fast_plate_ocr_model,
+        },
+    }
+    return SmartTrafficALPRPipeline(config=cfg, ocr_backend=ocr_backend)
+
+
+def _get_configured_pipeline(
+    config: dict,
+    ocr_choice: str,
+    veh_conf: float,
+    plate_conf: float,
+    char_conf: float,
+    enable_warp: bool,
+    enable_enhancement: bool,
+) -> SmartTrafficALPRPipeline:
+    models_cfg = config.get("models", {})
+    pipeline = _load_pipeline(
+        vehicle_model=str(models_cfg.get("vehicle_model", "yolo11n.pt")),
+        plate_seg_model=str(models_cfg.get("plate_seg_model", "weights/plate_seg_best.pt")),
+        char_det_model=str(models_cfg.get("char_det_model", "weights/char_det_best.pt")),
+        ocr_backend=ocr_choice,
+        fast_plate_ocr_model=str(models_cfg.get("fast_plate_ocr_model", "cct-s-v2-global-model")),
+        _base_config=config,
+    )
+    pipeline.update_runtime_params(
+        vehicle_conf=veh_conf,
+        plate_conf=plate_conf,
+        char_conf=char_conf,
+        enable_warp=enable_warp,
+        enable_enhancement=enable_enhancement,
+    )
+    return pipeline
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Hệ thống Phân tích Giao thông & Nhận diện Biển số VN",
@@ -117,9 +168,22 @@ def main() -> None:
                 st.error("Thiếu `opencv-python`. Hãy chạy `pip install -r requirements.txt` trong môi trường local.")
             elif not plate_weight_path.exists():
                 st.error(f"Không tìm thấy weights tại `{plate_weight_path}`. Hãy train từ Colab trước.")
+            elif ocr_choice == "yolo_char" and not char_weight_path.exists():
+                st.error(
+                    f"Không tìm thấy weights nhận diện ký tự tại `{char_weight_path}`. "
+                    "Hãy train Notebook 2 trên Colab hoặc đổi Backend OCR sang `Fast-Plate-OCR (ONNX)` ở thanh bên."
+                )
             else:
                 try:
-                    pipeline = SmartTrafficALPRPipeline(config=config, ocr_backend=ocr_choice)
+                    pipeline = _get_configured_pipeline(
+                        config=config,
+                        ocr_choice=ocr_choice,
+                        veh_conf=veh_conf,
+                        plate_conf=plate_conf,
+                        char_conf=char_conf,
+                        enable_warp=enable_warp,
+                        enable_enhancement=enable_enhancement,
+                    )
                 except Exception as exc:
                     st.error(f"Lỗi khởi tạo pipeline: {exc}")
                     pipeline = None
@@ -180,6 +244,11 @@ def main() -> None:
                 st.error("Thiếu `opencv-python`. Hãy chạy `pip install -r requirements.txt`.")
             elif not plate_weight_path.exists():
                 st.error(f"Không tìm thấy weights tại `{plate_weight_path}`.")
+            elif ocr_choice == "yolo_char" and not char_weight_path.exists():
+                st.error(
+                    f"Không tìm thấy weights nhận diện ký tự tại `{char_weight_path}`. "
+                    "Hãy train Notebook 2 trên Colab hoặc chọn `Fast-Plate-OCR (ONNX)`."
+                )
             else:
                 with tempfile.TemporaryDirectory() as tmp_dir:
                     tmp_path = Path(tmp_dir)
@@ -199,7 +268,15 @@ def main() -> None:
                         progress_bar.progress(pct, text=f"Đang xử lý frame {curr}/{total}...")
 
                     try:
-                        pipeline = SmartTrafficALPRPipeline(config=config, ocr_backend=ocr_choice)
+                        pipeline = _get_configured_pipeline(
+                            config=config,
+                            ocr_choice=ocr_choice,
+                            veh_conf=veh_conf,
+                            plate_conf=plate_conf,
+                            char_conf=char_conf,
+                            enable_warp=enable_warp,
+                            enable_enhancement=enable_enhancement,
+                        )
                         vid_res = pipeline.process_video(
                             video_path=str(in_video),
                             output_video_path=str(out_video),
@@ -231,6 +308,11 @@ def main() -> None:
 
             vid_file = Path(vid_res.output_video_path)
             if vid_file.exists():
+                if not getattr(vid_res, "is_h264", True):
+                    st.warning(
+                        f"Video xuất ra đang dùng codec `{getattr(vid_res, 'video_codec', 'mp4v')}` nên trình duyệt có thể không phát trực tiếp được. "
+                        "Hãy cài `imageio-ffmpeg` (`pip install -r requirements.txt`) hoặc `ffmpeg` để tự động chuyển sang H.264; bạn vẫn có thể tải file `.mp4` về máy bằng nút bên dưới."
+                    )
                 st.video(str(vid_file))
                 st.download_button(
                     "⬇️ Tải video kết quả (.mp4)",
