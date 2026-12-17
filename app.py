@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import html
+import importlib
+import inspect
 import tempfile
 from pathlib import Path
 
@@ -82,6 +84,7 @@ def _load_pipeline(
     ocr_backend: str,
     fast_plate_ocr_model: str,
     _base_config: dict,
+    cache_version: str = "v2_smart_parking",
 ) -> SmartTrafficALPRPipeline:
     cfg = {
         **_base_config,
@@ -94,7 +97,29 @@ def _load_pipeline(
             "fast_plate_ocr_model": fast_plate_ocr_model,
         },
     }
-    return SmartTrafficALPRPipeline(config=cfg, ocr_backend=ocr_backend)
+    pipeline_cls = _ensure_fresh_pipeline_class()
+    return pipeline_cls(config=cfg, ocr_backend=ocr_backend)
+
+
+PIPELINE_CACHE_VERSION = "v2_smart_parking"
+
+
+def _ensure_fresh_pipeline_class():
+    import src.counter as counter_mod
+    import src.parking as parking_mod
+    import src.plate_detector as plate_mod
+    import src.pipeline as pipeline_mod
+
+    cls = pipeline_mod.SmartTrafficALPRPipeline
+    upd_params = inspect.signature(cls.update_runtime_params).parameters
+    vid_params = inspect.signature(cls.process_video).parameters
+    if "force_2line" not in upd_params or "parking_config" not in vid_params:
+        importlib.reload(counter_mod)
+        importlib.reload(plate_mod)
+        importlib.reload(parking_mod)
+        importlib.reload(pipeline_mod)
+        cls = pipeline_mod.SmartTrafficALPRPipeline
+    return cls
 
 
 def _get_configured_pipeline(
@@ -108,14 +133,19 @@ def _get_configured_pipeline(
     force_2line: bool,
 ) -> SmartTrafficALPRPipeline:
     models_cfg = config.get("models", {})
-    pipeline = _load_pipeline(
+    load_kwargs = dict(
         vehicle_model=str(models_cfg.get("vehicle_model", "yolo11n.pt")),
         plate_seg_model=str(models_cfg.get("plate_seg_model", "weights/plate_seg_best.pt")),
         char_det_model=str(models_cfg.get("char_det_model", "weights/char_det_best.pt")),
         ocr_backend=ocr_choice,
         fast_plate_ocr_model=str(models_cfg.get("fast_plate_ocr_model", "cct-s-v2-global-model")),
         _base_config=config,
+        cache_version=PIPELINE_CACHE_VERSION,
     )
+    pipeline = _load_pipeline(**load_kwargs)
+    if "force_2line" not in inspect.signature(pipeline.update_runtime_params).parameters:
+        _load_pipeline.clear()
+        pipeline = _load_pipeline(**load_kwargs)
     pipeline.update_runtime_params(
         vehicle_conf=veh_conf,
         plate_conf=plate_conf,
