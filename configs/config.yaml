@@ -1,0 +1,37 @@
+models:
+  vehicle_model: "yolo11n.pt"
+  plate_seg_model: "weights/plate_seg_best.pt"
+  char_det_model: "weights/char_det_best.pt"
+  ocr_backend: "yolo_char"
+  fast_plate_ocr_model: "cct-s-v2-global-model"
+
+detection:
+  vehicle_conf: 0.35
+  plate_conf: 0.35
+  char_conf: 0.35
+  vehicle_classes:
+    2: "car"
+    3: "motorcycle"
+    5: "bus"
+    7: "truck"
+  plate_classes:
+    0: "1line"
+    1: "2line"
+
+geometry:
+  warp_size_1line: [320, 96]
+  warp_size_2line: [256, 192]
+  aspect_ratio_threshold: 2.2
+  enable_perspective_warp: true
+  enable_enhancement: false
+
+voting:
+  min_votes: 2
+  valid_bonus: 1.5
+  invalid_weight: 0.5
+  min_plate_area: 400
+
+counting:
+  line_y_ratio: 0.62
+  line_x1_ratio: 0.05
+  line_x2_ratio: 0.95

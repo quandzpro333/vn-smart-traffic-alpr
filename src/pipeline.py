@@ -1,0 +1,371 @@
+"""End-to-end Smart Traffic ALPR Pipeline (Option 4: 4-corner warp + Pack 3A: counting & voting)."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+import pandas as pd
+
+from src.counter import LineCrossingCounter
+from src.geometry import compute_sharpness
+from src.ocr import BasePlateOCR, OCRResult, create_ocr_backend
+from src.plate_detector import DetectedPlate, PlateSegmentDetector
+from src.vehicle_tracker import TrackedVehicle, VehicleTracker
+from src.voting import PlateObservation, TrackPlateSummary, TrackPlateVoter
+
+try:
+    import cv2
+except ImportError:  # pragma: no cover
+    cv2 = None
+
+
+@dataclass
+class ImagePlateRecord:
+    """Single detected plate result for static image inspection."""
+
+    plate_type: str
+    plate_conf: float
+    corners_4pt: np.ndarray
+    raw_crop: np.ndarray
+    warped_plate: np.ndarray
+    enhanced_plate: np.ndarray
+    ocr: OCRResult
+    sharpness: float
+
+
+@dataclass
+class ImageAnalysisResult:
+    """Annotated image and per-plate records for static image testing."""
+
+    annotated_bgr: np.ndarray
+    plates: list[ImagePlateRecord]
+    latency_ms: float
+
+
+@dataclass
+class VideoAnalysisResult:
+    """Outputs and summary metrics produced by processing a traffic video."""
+
+    output_video_path: str
+    csv_path: str
+    crops_dir: str
+    total_frames: int
+    fps: float
+    processing_fps: float
+    totals: dict[str, int]
+    vehicle_records: list[dict]
+
+
+def _draw_image_annotations(
+    image_bgr: np.ndarray,
+    plates: list[DetectedPlate],
+    ocr_results: list[OCRResult],
+) -> np.ndarray:
+    canvas = image_bgr.copy()
+    if cv2 is None:
+        return canvas
+
+    for plate, ocr_res in zip(plates, ocr_results):
+        pts = plate.corners_4pt.astype(np.int32).reshape((-1, 1, 2))
+        cv2.polylines(canvas, [pts], isClosed=True, color=(0, 220, 0), thickness=2)
+        for corner in plate.corners_4pt:
+            cv2.circle(canvas, (int(round(corner[0])), int(round(corner[1]))), 4, (0, 140, 255), -1)
+
+        label = ocr_res.formatted_text or ocr_res.raw_text or "?"
+        text = f"{label} ({plate.plate_type}, {ocr_res.confidence:.2f})"
+        x1, y1 = int(round(plate.bbox[0])), max(20, int(round(plate.bbox[1])) - 8)
+        cv2.rectangle(canvas, (x1, y1 - 22), (x1 + max(140, len(text) * 10), y1 + 4), (0, 180, 0), -1)
+        cv2.putText(canvas, text, (x1 + 4, y1 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+
+    return canvas
+
+
+def _draw_video_overlay(
+    frame_bgr: np.ndarray,
+    vehicles: list[TrackedVehicle],
+    plates: list[DetectedPlate],
+    voter: TrackPlateVoter,
+    counter: LineCrossingCounter,
+) -> np.ndarray:
+    canvas = frame_bgr.copy()
+    if cv2 is None:
+        return canvas
+
+    # Draw virtual counting line
+    p1 = (int(round(counter.p1[0])), int(round(counter.p1[1])))
+    p2 = (int(round(counter.p2[0])), int(round(counter.p2[1])))
+    cv2.line(canvas, p1, p2, (0, 255, 255), 2)
+
+    # Draw tracked vehicles & locked plates
+    for veh in vehicles:
+        x1, y1, x2, y2 = [int(round(v)) for v in veh.bbox]
+        summary = voter.resolve(veh.track_id)
+        plate_str = summary.locked_plate if summary is not None else "..."
+        color = (0, 220, 120) if (summary and summary.is_valid) else (255, 170, 0)
+        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
+        tag = f"#{veh.track_id} {veh.class_name} | {plate_str}"
+        cv2.rectangle(canvas, (x1, max(0, y1 - 22)), (x1 + max(140, len(tag) * 9), y1), color, -1)
+        cv2.putText(canvas, tag, (x1 + 4, max(16, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (15, 15, 15), 2)
+
+    # Draw 4-corner plate polygons
+    for plate in plates:
+        pts = plate.corners_4pt.astype(np.int32).reshape((-1, 1, 2))
+        cv2.polylines(canvas, [pts], isClosed=True, color=(0, 255, 0), thickness=2)
+        for corner in plate.corners_4pt:
+            cv2.circle(canvas, (int(round(corner[0])), int(round(corner[1]))), 3, (0, 0, 255), -1)
+
+    # Top-left HUD counter panel
+    totals = counter.get_totals()
+    hud_lines = [
+        f"Tong luot: {totals['total']} (IN:{totals['in']} / OUT:{totals['out']})",
+        f"Xe may: {totals.get('motorcycle', 0)} | O to: {totals.get('car', 0)} | Bus: {totals.get('bus', 0)} | Tai: {totals.get('truck', 0)}",
+    ]
+    cv2.rectangle(canvas, (10, 10), (470, 68), (20, 20, 20), -1)
+    cv2.putText(canvas, hud_lines[0], (20, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+    cv2.putText(canvas, hud_lines[1], (20, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
+    return canvas
+
+
+class SmartTrafficALPRPipeline:
+    """Orchestrates vehicle tracking, 4-corner plate rectification, OCR, voting, and counting."""
+
+    def __init__(self, config: dict, ocr_backend: str | None = None) -> None:
+        self.config = config
+        models_cfg = config.get("models", {})
+        det_cfg = config.get("detection", {})
+        geo_cfg = config.get("geometry", {})
+        vote_cfg = config.get("voting", {})
+
+        self.vehicle_tracker = VehicleTracker(
+            model_path=models_cfg.get("vehicle_model", "yolo11n.pt"),
+            conf=float(det_cfg.get("vehicle_conf", 0.35)),
+            classes=det_cfg.get("vehicle_classes"),
+        )
+        self.plate_detector = PlateSegmentDetector(
+            model_path=models_cfg.get("plate_seg_model", "weights/plate_seg_best.pt"),
+            conf=float(det_cfg.get("plate_conf", 0.35)),
+            plate_classes=det_cfg.get("plate_classes"),
+            warp_size_1line=tuple(geo_cfg.get("warp_size_1line", [320, 96])),
+            warp_size_2line=tuple(geo_cfg.get("warp_size_2line", [256, 192])),
+            aspect_ratio_threshold=float(geo_cfg.get("aspect_ratio_threshold", 2.2)),
+            enable_warp=bool(geo_cfg.get("enable_perspective_warp", True)),
+            enable_enhancement=bool(geo_cfg.get("enable_enhancement", False)),
+            min_plate_area=float(vote_cfg.get("min_plate_area", 400)),
+        )
+        selected_backend = ocr_backend or models_cfg.get("ocr_backend", "yolo_char")
+        self.ocr: BasePlateOCR = create_ocr_backend(selected_backend, config)
+
+    def process_image(
+        self,
+        image_bgr: np.ndarray,
+        enable_warp: bool | None = None,
+        enable_enhancement: bool | None = None,
+        apply_vn_rules: bool = True,
+    ) -> ImageAnalysisResult:
+        """Analyze a single image with 4-corner perspective rectification and OCR."""
+        t0 = time.perf_counter()
+        plates = self.plate_detector.detect(
+            image_bgr,
+            enable_warp=enable_warp,
+            enable_enhancement=enable_enhancement,
+        )
+
+        records: list[ImagePlateRecord] = []
+        ocr_results: list[OCRResult] = []
+        for plate in plates:
+            ocr_res = self.ocr.read_plate(
+                plate.enhanced_plate,
+                plate_type=plate.plate_type,
+                apply_vn_rules=apply_vn_rules,
+            )
+            ocr_results.append(ocr_res)
+            records.append(
+                ImagePlateRecord(
+                    plate_type=plate.plate_type,
+                    plate_conf=plate.confidence,
+                    corners_4pt=plate.corners_4pt,
+                    raw_crop=plate.raw_crop,
+                    warped_plate=plate.warped_plate,
+                    enhanced_plate=plate.enhanced_plate,
+                    ocr=ocr_res,
+                    sharpness=compute_sharpness(plate.warped_plate),
+                )
+            )
+
+        annotated = _draw_image_annotations(image_bgr, plates, ocr_results)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        return ImageAnalysisResult(annotated_bgr=annotated, plates=records, latency_ms=latency_ms)
+
+    def process_video(
+        self,
+        video_path: str,
+        output_video_path: str,
+        crops_dir: str,
+        csv_path: str,
+        line_y_ratio: float | None = None,
+        max_frames: int | None = None,
+        progress_callback: Callable[[int, int], None] | None = None,
+    ) -> VideoAnalysisResult:
+        """Process a traffic video: track vehicles, count line crossings, and vote plates."""
+        if cv2 is None:
+            raise RuntimeError("OpenCV (cv2) is required to process videos.")
+
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            raise RuntimeError(f"Không thể mở file video: {video_path}")
+
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps = float(cap.get(cv2.CAP_PROP_FPS)) or 25.0
+        total_frames_est = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+
+        cnt_cfg = self.config.get("counting", {})
+        vote_cfg = self.config.get("voting", {})
+        y_ratio = float(line_y_ratio if line_y_ratio is not None else cnt_cfg.get("line_y_ratio", 0.62))
+        x1_ratio = float(cnt_cfg.get("line_x1_ratio", 0.05))
+        x2_ratio = float(cnt_cfg.get("line_x2_ratio", 0.95))
+
+        counter = LineCrossingCounter(
+            p1=(width * x1_ratio, height * y_ratio),
+            p2=(width * x2_ratio, height * y_ratio),
+        )
+        voter = TrackPlateVoter(
+            min_votes=int(vote_cfg.get("min_votes", 2)),
+            valid_bonus=float(vote_cfg.get("valid_bonus", 1.5)),
+            invalid_weight=float(vote_cfg.get("invalid_weight", 0.5)),
+        )
+
+        out_path = Path(output_video_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        crops_path = Path(crops_dir)
+        crops_path.mkdir(parents=True, exist_ok=True)
+        csv_out = Path(csv_path)
+        csv_out.parent.mkdir(parents=True, exist_ok=True)
+
+        writer = None
+        for fourcc_str in ("avc1", "mp4v"):
+            fourcc = cv2.VideoWriter_fourcc(*fourcc_str)
+            candidate = cv2.VideoWriter(str(out_path), fourcc, fps, (width, height))
+            if candidate.isOpened():
+                writer = candidate
+                break
+            candidate.release()
+        if writer is None:
+            cap.release()
+            raise RuntimeError("Không thể khởi tạo VideoWriter để xuất video đầu ra.")
+
+        vehicle_meta: dict[int, dict] = {}
+        frame_idx = 0
+        t_start = time.perf_counter()
+
+        try:
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                if max_frames is not None and frame_idx >= max_frames:
+                    break
+
+                timestamp_sec = frame_idx / fps
+                vehicles = self.vehicle_tracker.track_frame(frame)
+                for veh in vehicles:
+                    meta = vehicle_meta.setdefault(
+                        veh.track_id,
+                        {
+                            "track_id": veh.track_id,
+                            "class_name": veh.class_name,
+                            "direction": "-",
+                            "crossed_at_sec": None,
+                            "first_seen_sec": round(timestamp_sec, 2),
+                        },
+                    )
+                    direction = counter.update(
+                        track_id=veh.track_id,
+                        class_name=veh.class_name,
+                        point=veh.bottom_center,
+                        frame_idx=frame_idx,
+                        timestamp_sec=timestamp_sec,
+                    )
+                    if direction is not None:
+                        meta["direction"] = direction
+                        meta["crossed_at_sec"] = round(timestamp_sec, 2)
+
+                plates = self.plate_detector.detect(frame)
+                self.plate_detector.match_plates_to_vehicles(plates, vehicles)
+
+                for plate in plates:
+                    if plate.vehicle_track_id is None:
+                        continue
+                    ocr_res = self.ocr.read_plate(
+                        plate.enhanced_plate,
+                        plate_type=plate.plate_type,
+                        vehicle_class=plate.vehicle_class,
+                    )
+                    if not ocr_res.clean_text:
+                        continue
+                    sharpness = compute_sharpness(plate.warped_plate)
+                    obs = PlateObservation(
+                        clean_text=ocr_res.clean_text,
+                        formatted_text=ocr_res.formatted_text,
+                        confidence=ocr_res.confidence,
+                        sharpness=sharpness,
+                        is_valid=ocr_res.is_valid,
+                        frame_idx=frame_idx,
+                        plate_type=plate.plate_type,
+                    )
+                    voter.update(plate.vehicle_track_id, obs, warped_crop=plate.warped_plate)
+
+                annotated = _draw_video_overlay(frame, vehicles, plates, voter, counter)
+                writer.write(annotated)
+
+                frame_idx += 1
+                if progress_callback is not None and total_frames_est > 0:
+                    progress_callback(min(frame_idx, total_frames_est), total_frames_est)
+        finally:
+            cap.release()
+            writer.release()
+
+        elapsed = max(time.perf_counter() - t_start, 1e-6)
+        summaries: dict[int, TrackPlateSummary] = voter.get_all_summaries()
+
+        records: list[dict] = []
+        for tid in sorted(vehicle_meta.keys()):
+            meta = vehicle_meta[tid]
+            summary = summaries.get(tid)
+            crop_file = ""
+            if summary is not None and summary.best_crop is not None:
+                crop_target = crops_path / f"track_{tid}.jpg"
+                cv2.imwrite(str(crop_target), summary.best_crop)
+                crop_file = str(crop_target)
+
+            records.append(
+                {
+                    "track_id": tid,
+                    "vehicle_type": meta["class_name"],
+                    "direction": meta["direction"],
+                    "crossed_at_sec": meta["crossed_at_sec"],
+                    "plate_text": summary.locked_plate if summary else "",
+                    "is_valid_vn": summary.is_valid if summary else False,
+                    "votes": summary.votes if summary else 0,
+                    "confidence": round(summary.confidence, 3) if summary else 0.0,
+                    "sharpness": round(summary.best_sharpness, 1) if summary else 0.0,
+                    "crop_path": crop_file,
+                }
+            )
+
+        pd.DataFrame(records).to_csv(csv_out, index=False, encoding="utf-8-sig")
+
+        return VideoAnalysisResult(
+            output_video_path=str(out_path),
+            csv_path=str(csv_out),
+            crops_dir=str(crops_path),
+            total_frames=frame_idx,
+            fps=fps,
+            processing_fps=frame_idx / elapsed,
+            totals=counter.get_totals(),
+            vehicle_records=records,
+        )

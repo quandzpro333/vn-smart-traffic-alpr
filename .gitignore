@@ -1,0 +1,33 @@
+# Python & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Virtual Environments
+.venv/
+venv/
+env/
+
+# Model Weights (keep .gitkeep)
+weights/*.pt
+weights/*.onnx
+weights/*.engine
+
+# Outputs (keep .gitkeep and ablation reports)
+outputs/*
+!outputs/.gitkeep
+!outputs/ablation_report.md
+!outputs/ablation_report.csv
+
+# Datasets & Videos
+data/
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# OS & Secrets
+.DS_Store
+Thumbs.db
+.streamlit/secrets.toml

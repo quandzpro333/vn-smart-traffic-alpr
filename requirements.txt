@@ -1,0 +1,12 @@
+ultralytics>=8.3.0
+opencv-python>=4.9.0
+numpy>=1.26.0
+pillow>=10.0.0
+pandas>=2.0.0
+pyyaml>=6.0
+streamlit>=1.35.0
+pytest>=8.0.0
+
+# Optional OCR backends / ONNX acceleration:
+# fast-plate-ocr>=1.0.0
+# onnxruntime>=1.18.0
