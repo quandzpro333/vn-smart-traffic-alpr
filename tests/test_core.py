@@ -25,6 +25,7 @@ from src.geometry import (
 )
 from src.metrics import compute_cer, evaluate_predictions, format_ablation_markdown, levenshtein_distance
 from src.ocr import YOLOCharacterOCR
+from src.parking import ParkingConfig, ParkingManager, PlateIdentityRegistry
 from src.plate_detector import DetectedPlate, PlateSegmentDetector
 from src.vehicle_tracker import TrackedVehicle, VehicleTracker
 from src.vn_plate_rules import TO_LETTER, is_valid_vn_plate_format, is_valid_vn_province, normalize_vn_plate
@@ -433,3 +434,217 @@ def test_ocr_raw_mode_valid_format_and_tracker_reset():
 
     tracker = VehicleTracker()
     tracker.reset()  # Safe when _model is None
+
+
+def test_plate_identity_registry_same_plate_same_id():
+    registry = PlateIdentityRegistry()
+    id1 = registry.assign("59L2-760.74")
+    id2 = registry.assign("59L276074")
+    id3 = registry.assign("29C-272.23")
+
+    assert id1 == "XE-01"
+    assert id2 == "XE-01"
+    assert id3 == "XE-02"
+    assert registry.get("59l2 76074") == "XE-01"
+    assert registry.get("99A-999.99") is None
+
+
+def test_parking_manager_merges_fragmented_tracks_and_calculates_fee_and_occupancy():
+    cfg = ParkingConfig(
+        capacity_motorcycle=50,
+        capacity_car=20,
+        fee_motorcycle_vnd=5000,
+        fee_car_vnd=30000,
+        monthly_pass_plates={"29C27223"},
+        blacklist_plates={"51A99999"},
+        merge_window_sec=15.0,
+    )
+    registry = PlateIdentityRegistry()
+    raw_records = [
+        # Two fragmented tracks of the same motorcycle crossing IN within merge window
+        {
+            "track_id": 3,
+            "vehicle_type": "motorcycle",
+            "direction": "-",
+            "crossed_at_sec": None,
+            "first_seen_sec": 1.0,
+            "plate_text": "59P2-535.09",
+            "clean_plate": "59P253509",
+            "is_valid_vn": True,
+            "votes": 4,
+            "confidence": 0.85,
+            "sharpness": 45.0,
+            "crop_path": "crop3.jpg",
+        },
+        {
+            "track_id": 11,
+            "vehicle_type": "motorcycle",
+            "direction": "IN",
+            "crossed_at_sec": 4.2,
+            "first_seen_sec": 3.5,
+            "plate_text": "59P2-535.09",
+            "clean_plate": "59P253509",
+            "is_valid_vn": True,
+            "votes": 6,
+            "confidence": 0.90,
+            "sharpness": 90.0,
+            "crop_path": "crop11.jpg",
+        },
+        # Same motorcycle leaves later -> keeps same XE-01, charges fee on OUT
+        {
+            "track_id": 25,
+            "vehicle_type": "motorcycle",
+            "direction": "OUT",
+            "crossed_at_sec": 120.5,
+            "first_seen_sec": 119.0,
+            "plate_text": "59P2-535.09",
+            "clean_plate": "59P253509",
+            "is_valid_vn": True,
+            "votes": 5,
+            "confidence": 0.88,
+            "sharpness": 70.0,
+            "crop_path": "crop25.jpg",
+        },
+        # Monthly pass car leaving -> 0 VND, opens barrier
+        {
+            "track_id": 30,
+            "vehicle_type": "car",
+            "direction": "OUT",
+            "crossed_at_sec": 15.0,
+            "first_seen_sec": 14.0,
+            "plate_text": "29C-272.23",
+            "clean_plate": "29C27223",
+            "is_valid_vn": True,
+            "votes": 8,
+            "confidence": 0.92,
+            "sharpness": 60.0,
+            "crop_path": "crop30.jpg",
+        },
+        # Blacklisted car -> barrier locked
+        {
+            "track_id": 35,
+            "vehicle_type": "car",
+            "direction": "IN",
+            "crossed_at_sec": 20.0,
+            "first_seen_sec": 19.5,
+            "plate_text": "51A-999.99",
+            "clean_plate": "51A99999",
+            "is_valid_vn": True,
+            "votes": 5,
+            "confidence": 0.91,
+            "sharpness": 55.0,
+            "crop_path": "crop35.jpg",
+        },
+        # Blurry / unrecognized partial noise -> separated cleanly
+        {
+            "track_id": 40,
+            "vehicle_type": "motorcycle",
+            "direction": "-",
+            "crossed_at_sec": None,
+            "first_seen_sec": 25.0,
+            "plate_text": "3605",
+            "clean_plate": "3605",
+            "is_valid_vn": False,
+            "votes": 2,
+            "confidence": 0.80,
+            "sharpness": 18.0,
+            "crop_path": "crop40.jpg",
+        },
+    ]
+    class_directions = {
+        "motorcycle": {"in": 3, "out": 1, "total": 4},
+        "car": {"in": 2, "out": 1, "total": 3},
+        "bus": {"in": 0, "out": 0, "total": 0},
+        "truck": {"in": 0, "out": 0, "total": 0},
+    }
+    totals = {"total": 7, "in": 5, "out": 2, "motorcycle": 4, "car": 3, "bus": 0, "truck": 0}
+
+    parking_records, unrecognized_records, stats = ParkingManager(cfg).consolidate_records(
+        raw_records=raw_records,
+        registry=registry,
+        class_directions=class_directions,
+        totals=totals,
+        min_votes=2,
+    )
+
+    assert len(unrecognized_records) == 1
+    assert unrecognized_records[0]["track_id"] == 40
+
+    # Motorcycle had IN (tracks 3+11 merged) and OUT (track 25), both with same XE-01
+    moto_records = [r for r in parking_records if r["clean_plate"] == "59P253509"]
+    assert len(moto_records) == 2
+    assert moto_records[0]["vehicle_id"] == moto_records[1]["vehicle_id"] == "XE-01"
+    assert moto_records[0]["direction"] == "IN"
+    assert moto_records[0]["votes"] == 10
+    assert moto_records[0]["track_ids"] == "3, 11"
+    assert moto_records[0]["crop_path"] == "crop11.jpg"
+    assert moto_records[1]["direction"] == "OUT"
+    assert moto_records[1]["fee_vnd"] == 5000
+    assert moto_records[1]["barrier_open"] is True
+    assert moto_records[1]["duration_sec"] == pytest.approx(116.3, abs=0.1)
+
+    monthly_rec = [r for r in parking_records if r["clean_plate"] == "29C27223"][0]
+    assert monthly_rec["ticket_type"] == "Vé tháng"
+    assert monthly_rec["fee_vnd"] == 0
+    assert monthly_rec["barrier_open"] is True
+
+    black_rec = [r for r in parking_records if r["clean_plate"] == "51A99999"][0]
+    assert black_rec["ticket_type"] == "Cảnh báo"
+    assert black_rec["barrier_open"] is False
+    assert "KHÓA BARIE" in black_rec["barrier_status"]
+
+    assert stats["parked_moto"] == 2
+    assert stats["free_moto"] == 48
+    assert stats["parked_car"] == 1
+    assert stats["free_car"] == 19
+    assert stats["total_revenue_vnd"] == 5000
+
+
+def test_line_crossing_counter_invert_direction_and_class_directions():
+    counter = LineCrossingCounter(p1=(10.0, 100.0), p2=(300.0, 100.0), invert_direction=True)
+    assert counter.update(1, "motorcycle", (150.0, 80.0), frame_idx=0) is None
+    assert counter.update(1, "motorcycle", (150.0, 120.0), frame_idx=1) == "OUT"
+    assert counter.update(2, "car", (150.0, 120.0), frame_idx=2) is None
+    assert counter.update(2, "car", (150.0, 80.0), frame_idx=3) == "IN"
+
+    dirs = counter.get_class_directions()
+    assert dirs["motorcycle"] == {"in": 0, "out": 1, "total": 1}
+    assert dirs["car"] == {"in": 1, "out": 0, "total": 1}
+
+
+def test_plate_detector_force_2line_and_aspect_ratio_filter():
+    class _DummyTensor:
+        def __init__(self, arr):
+            self._arr = np.asarray(arr)
+        def cpu(self):
+            return self
+        def numpy(self):
+            return self._arr
+
+    class _DummyBoxes:
+        def __init__(self, boxes, confs, cls_ids):
+            self.xyxy = _DummyTensor(boxes)
+            self.conf = _DummyTensor(confs)
+            self.cls = _DummyTensor(cls_ids)
+        def __len__(self):
+            return len(self.cls._arr)
+
+    class _DummyModel:
+        def predict(self, img, conf=0.35, verbose=False):
+            # Box 0: narrow vertical pole/artifact (30x100 => aspect=0.3 < 0.7) -> filtered out
+            # Box 1: wide 1-line plate (240x60 => aspect=4.0) -> kept and forced to 2line when force_2line=True
+            res = type("Res", (), {
+                "boxes": _DummyBoxes([[10, 10, 40, 110], [100, 100, 340, 160]], [0.92, 0.90], [0, 0]),
+                "masks": None,
+                "names": {0: "BSD", 1: "BSV"},
+            })()
+            return [res]
+
+    detector = PlateSegmentDetector(force_2line=True, enable_warp=False, min_plate_area=500.0)
+    detector._model = _DummyModel()
+    img = np.zeros((400, 400, 3), dtype=np.uint8)
+    detected = detector.detect(img)
+
+    assert len(detected) == 1
+    assert detected[0].bbox == (100.0, 100.0, 340.0, 160.0)
+    assert detected[0].plate_type == "2line"

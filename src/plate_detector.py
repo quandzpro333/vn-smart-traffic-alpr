@@ -46,6 +46,9 @@ class PlateSegmentDetector:
         enable_warp: bool = True,
         enable_enhancement: bool = False,
         min_plate_area: float = 400.0,
+        force_2line: bool = False,
+        min_aspect_ratio: float = 0.7,
+        max_aspect_ratio: float = 6.5,
     ) -> None:
         self.model_path = model_path
         self.conf = float(conf)
@@ -56,6 +59,9 @@ class PlateSegmentDetector:
         self.enable_warp = bool(enable_warp)
         self.enable_enhancement = bool(enable_enhancement)
         self.min_plate_area = float(min_plate_area)
+        self.force_2line = bool(force_2line)
+        self.min_aspect_ratio = float(min_aspect_ratio)
+        self.max_aspect_ratio = float(max_aspect_ratio)
         self._model = None
 
     def _ensure_model(self) -> None:
@@ -97,8 +103,13 @@ class PlateSegmentDetector:
         detected: list[DetectedPlate] = []
         for idx, (bbox_arr, conf, cid) in enumerate(zip(boxes_xyxy, confs, cls_ids)):
             x1, y1, x2, y2 = [float(v) for v in bbox_arr]
-            area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+            bw = max(0.0, x2 - x1)
+            bh = max(0.0, y2 - y1)
+            area = bw * bh
             if area < self.min_plate_area:
+                continue
+            aspect_ratio = bw / max(bh, 1e-6)
+            if not (self.min_aspect_ratio <= aspect_ratio <= self.max_aspect_ratio):
                 continue
 
             bbox = (x1, y1, x2, y2)
@@ -117,11 +128,14 @@ class PlateSegmentDetector:
                 cls_hint = None
             else:
                 cls_hint = self.plate_classes.get(int(cid))
-            plate_type = infer_plate_layout(
-                corners_4pt,
-                class_hint=cls_hint,
-                aspect_threshold=self.aspect_ratio_threshold,
-            )
+            if self.force_2line:
+                plate_type = "2line"
+            else:
+                plate_type = infer_plate_layout(
+                    corners_4pt,
+                    class_hint=cls_hint,
+                    aspect_threshold=self.aspect_ratio_threshold,
+                )
 
             raw_crop = crop_bbox(frame_bgr, bbox)
             if use_warp:

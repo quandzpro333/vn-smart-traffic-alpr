@@ -1,6 +1,10 @@
-# Hệ thống Phân tích Giao thông & Nhận diện Biển số Xe Việt Nam (ALPR)
+# Hệ thống Bãi đỗ xe Thông minh & Nhận diện Biển số Xe Việt Nam (ALPR)
 
-Đồ án môn học Deep Learning kết hợp **Phương án 4** (Phân đoạn vùng biển số → Tách 4 góc → Kéo phẳng phối cảnh) và **Gói mở rộng 3A** (Theo dõi phương tiện ByteTrack + Đếm lưu lượng qua vạch ảo + Bỏ phiếu đa khung hình).
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://quandzpro333-vn-smart-traffic-alpr-app-gnmgwd.streamlit.app/)
+
+> **Demo trực tuyến (Streamlit Community Cloud):** https://quandzpro333-vn-smart-traffic-alpr-app-gnmgwd.streamlit.app/
+
+Đồ án môn học Deep Learning cho bài toán **Camera cố định tại cổng Bãi đỗ xe Thông minh**, kết hợp **Phương án 4** (Phân đoạn vùng biển số → Tách 4 góc → Kéo phẳng phối cảnh) và **Gói mở rộng 3A** (ByteTrack + Đếm xe Vào/Ra qua vạch ảo + Bỏ phiếu đa khung hình + Tự động tính phí & đóng/mở barie theo biển số).
 
 ---
 
@@ -48,12 +52,13 @@ vn-smart-traffic-alpr/
 │   ├── vn_plate_rules.py               # Chuẩn hóa & kiểm tra định dạng biển số Việt Nam
 │   ├── char_sorter.py                  # NMS ký tự + phân tách 2 dòng biển vuông VN
 │   ├── voting.py                       # Bỏ phiếu đa khung hình & chọn ảnh crop nét nhất
-│   ├── counter.py                      # Bộ đếm lưu lượng qua vạch ảo (IN/OUT, từng loại xe)
+│   ├── counter.py                      # Bộ đếm lưu lượng qua vạch ảo (IN/OUT, đảo chiều, từng loại xe)
+│   ├── parking.py                      # Định danh chung theo biển số (XE-01), tính phí, vé tháng & barie
 │   ├── metrics.py                      # Exact Match Accuracy, CER, Valid Format Rate
 │   ├── vehicle_tracker.py              # YOLO11n + ByteTrack
-│   ├── plate_detector.py               # YOLO11n-seg + ghép biển số với track_id phương tiện
+│   ├── plate_detector.py               # YOLO11n-seg + lọc tỉ lệ khung + ghép biển số với xe
 │   ├── ocr.py                          # Backend YOLO-Char & Fast-Plate-OCR
-│   └── pipeline.py                     # Luồng xử lý ảnh & video hoàn chỉnh
+│   └── pipeline.py                     # Luồng xử lý ảnh & video (Frame Stride, ROI, lọc độ nét)
 ├── tests/
 │   └── test_core.py                    # Bộ Unit Test kiểm tra toàn bộ logic cốt lõi
 ├── weights/                            # Đặt plate_seg_best.pt & char_det_best.pt vào đây

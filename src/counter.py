@@ -14,10 +14,12 @@ class LineCrossingCounter:
         p1: tuple[float, float],
         p2: tuple[float, float],
         span_margin: float = 20.0,
+        invert_direction: bool = False,
     ) -> None:
         self.p1 = (float(p1[0]), float(p1[1]))
         self.p2 = (float(p2[0]), float(p2[1]))
         self.span_margin = float(span_margin)
+        self.invert_direction = bool(invert_direction)
 
         self._last_points: dict[int, tuple[float, float]] = {}
         self.counted_ids: set[int] = set()
@@ -80,9 +82,9 @@ class LineCrossingCounter:
             return None
 
         if (s_prev < 0.0 < s_curr) and self._crossing_within_segment(prev, curr, s_prev, s_curr):
-            direction = "IN"
+            direction = "OUT" if self.invert_direction else "IN"
         elif (s_prev > 0.0 > s_curr) and self._crossing_within_segment(prev, curr, s_prev, s_curr):
-            direction = "OUT"
+            direction = "IN" if self.invert_direction else "OUT"
         else:
             return None
 
@@ -120,3 +122,17 @@ class LineCrossingCounter:
         for cls_name, stats in self.counts_by_class.items():
             totals[cls_name] = int(stats["total"])
         return totals
+
+    def get_class_directions(self) -> dict[str, dict[str, int]]:
+        """Return per-class directional counts (IN / OUT / total)."""
+        result: dict[str, dict[str, int]] = {
+            cls_name: {"in": 0, "out": 0, "total": 0}
+            for cls_name in ("motorcycle", "car", "bus", "truck")
+        }
+        for cls_name, stats in self.counts_by_class.items():
+            result[cls_name] = {
+                "in": int(stats["in"]),
+                "out": int(stats["out"]),
+                "total": int(stats["total"]),
+            }
+        return result

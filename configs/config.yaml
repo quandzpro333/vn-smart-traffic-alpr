@@ -29,11 +29,24 @@ voting:
   min_votes: 2
   valid_bonus: 1.5
   invalid_weight: 0.5
-  min_plate_area: 400
-  lock_skip_votes: 8
-  lock_skip_conf: 0.85
+  min_plate_area: 600
+  lock_skip_votes: 5
+  lock_skip_conf: 0.80
+  min_sharpness: 12.0
+  min_ocr_conf: 0.50
 
 counting:
   line_y_ratio: 0.62
   line_x1_ratio: 0.05
   line_x2_ratio: 0.95
+  invert_direction: false
+  roi_y_min: 0.15
+  roi_y_max: 0.98
+  frame_stride: 2
+
+parking:
+  capacity_motorcycle: 50
+  capacity_car: 20
+  fee_motorcycle_vnd: 5000
+  fee_car_vnd: 30000
+  force_2line: false
