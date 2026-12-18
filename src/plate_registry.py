@@ -92,10 +92,12 @@ def consolidate_plate_records(
     raw_records: list[dict],
     registry: PlateIdentityRegistry,
     min_votes: int = 2,
+    min_track_hits: int = 1,
+    min_vehicle_area: float = 0.0,
 ) -> tuple[list[dict], list[dict]]:
     """Merge tracked detections sharing the same valid VN plate under one unified vehicle_id."""
     valid_by_plate: dict[str, list[dict]] = {}
-    unrecognized_records: list[dict] = []
+    raw_unrecognized: list[dict] = []
 
     for rec in raw_records:
         clean_plate = normalize_plate_key(rec.get("clean_plate") or rec.get("plate_text", ""))
@@ -107,13 +109,17 @@ def consolidate_plate_records(
             votes >= min_votes or (votes >= 1 and conf >= 0.72)
         )
         if not is_accepted:
-            unrecognized_records.append(
+            if "hits" in rec and min_track_hits > 1 and int(rec.get("hits") or 0) < min_track_hits:
+                continue
+            if "max_area" in rec and min_vehicle_area > 0.0 and float(rec.get("max_area") or 0.0) < min_vehicle_area:
+                continue
+            raw_unrecognized.append(
                 {
                     **rec,
                     "clean_plate": clean_plate,
-                    "vehicle_id": f"UNK-{rec.get('track_id', 0)}",
                     "vehicle_type_vi": translate_vehicle_type(rec.get("vehicle_type")),
                     "event_time_sec": round(_event_time(rec), 2),
+                    "_event_time": _event_time(rec),
                 }
             )
             continue
@@ -121,8 +127,23 @@ def consolidate_plate_records(
         enriched = {**rec, "clean_plate": clean_plate, "_event_time": _event_time(rec)}
         valid_by_plate.setdefault(clean_plate, []).append(enriched)
 
+    raw_unrecognized.sort(key=lambda r: (r["_event_time"], int(r.get("track_id", 0))))
+    unrecognized_records: list[dict] = []
+    for idx, rec in enumerate(raw_unrecognized, start=1):
+        cleaned = {k: v for k, v in rec.items() if k != "_event_time"}
+        cleaned["vehicle_id"] = f"UNK-{idx:02d}"
+        unrecognized_records.append(cleaned)
+
+    sorted_plate_groups = sorted(
+        valid_by_plate.items(),
+        key=lambda kv: (
+            min(item["_event_time"] for item in kv[1]),
+            min(int(item.get("track_id", 0)) for item in kv[1]),
+        ),
+    )
+
     recognized_records: list[dict] = []
-    for clean_plate, items in valid_by_plate.items():
+    for clean_plate, items in sorted_plate_groups:
         vehicle_id = registry.assign(clean_plate)
         items_sorted = sorted(items, key=lambda r: (r["_event_time"], int(r.get("track_id", 0))))
 
@@ -158,3 +179,18 @@ def consolidate_plate_records(
 
     recognized_records.sort(key=lambda r: (float(r["event_time_sec"]), r["vehicle_id"]))
     return recognized_records, unrecognized_records
+
+
+def compute_tracked_counts(
+    recognized_records: list[dict],
+    unrecognized_records: list[dict],
+) -> dict[str, int]:
+    """Compute unique vehicle counts from consolidated recognized and surviving unrecognized records."""
+    all_unique = list(recognized_records) + list(unrecognized_records)
+    return {
+        "total": len(all_unique),
+        "motorcycle": sum(1 for r in all_unique if r.get("vehicle_type") == "motorcycle"),
+        "car": sum(1 for r in all_unique if r.get("vehicle_type") == "car"),
+        "bus": sum(1 for r in all_unique if r.get("vehicle_type") == "bus"),
+        "truck": sum(1 for r in all_unique if r.get("vehicle_type") == "truck"),
+    }

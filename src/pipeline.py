@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -16,7 +17,11 @@ from src.counter import LineCrossingCounter
 from src.geometry import compute_sharpness
 from src.ocr import BasePlateOCR, OCRResult, create_ocr_backend
 from src.plate_detector import DetectedPlate, PlateSegmentDetector
-from src.plate_registry import PlateIdentityRegistry, consolidate_plate_records
+from src.plate_registry import (
+    PlateIdentityRegistry,
+    compute_tracked_counts,
+    consolidate_plate_records,
+)
 from src.vehicle_tracker import TrackedVehicle, VehicleTracker
 from src.voting import PlateObservation, TrackPlateSummary, TrackPlateVoter
 
@@ -148,6 +153,7 @@ def _draw_video_overlay(
     roi_y_range: tuple[float, float] = (0.0, 1.0),
     draw_hud: bool = False,
     draw_line: bool = True,
+    display_id_map: dict[int, int] | None = None,
 ) -> np.ndarray:
     canvas = frame_bgr.copy()
     if cv2 is None:
@@ -183,7 +189,12 @@ def _draw_video_overlay(
             tag = f"{uid} | {summary.locked_plate}"
             color = (0, 220, 120)
         else:
-            tag = f"#{veh.track_id} {veh.class_name}"
+            disp_id = (
+                display_id_map.get(veh.track_id, veh.track_id)
+                if display_id_map is not None
+                else veh.track_id
+            )
+            tag = f"#{disp_id} {veh.class_name}"
             color = (255, 170, 0)
         cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
         cv2.rectangle(canvas, (x1, max(0, y1 - 22)), (x1 + max(140, len(tag) * 9), y1), color, -1)
@@ -222,6 +233,7 @@ class SmartTrafficALPRPipeline:
             model_path=models_cfg.get("vehicle_model", "yolo11n.pt"),
             conf=float(det_cfg.get("vehicle_conf", 0.35)),
             classes=det_cfg.get("vehicle_classes"),
+            tracker=models_cfg.get("tracker", "botsort.yaml"),
         )
         self.plate_detector = PlateSegmentDetector(
             model_path=models_cfg.get("plate_seg_model", "weights/plate_seg_best.pt"),
@@ -318,6 +330,8 @@ class SmartTrafficALPRPipeline:
         invert_direction: bool | None = None,
         draw_hud: bool = False,
         draw_line: bool = True,
+        min_track_hits: int | None = None,
+        min_vehicle_area_ratio: float | None = None,
     ) -> VideoAnalysisResult:
         """Process a traffic video: track vehicles, detect & rectify plates, and vote across frames."""
         if cv2 is None:
@@ -340,6 +354,14 @@ class SmartTrafficALPRPipeline:
         x2_ratio = float(cnt_cfg.get("line_x2_ratio", 0.95))
         use_invert = bool(invert_direction if invert_direction is not None else cnt_cfg.get("invert_direction", False))
         stride = max(1, int(frame_stride if frame_stride is not None else cnt_cfg.get("frame_stride", 1)))
+        raw_min_hits = int(min_track_hits if min_track_hits is not None else cnt_cfg.get("min_track_hits", 5))
+        use_area_ratio = float(
+            min_vehicle_area_ratio
+            if min_vehicle_area_ratio is not None
+            else cnt_cfg.get("min_vehicle_area_ratio", 0.006)
+        )
+        effective_min_hits = max(2, int(round(raw_min_hits / stride))) if raw_min_hits > 1 else 1
+        min_veh_area = float(width * height) * max(0.0, use_area_ratio)
         use_min_sharp = float(min_sharpness if min_sharpness is not None else vote_cfg.get("min_sharpness", 0.0))
         use_min_ocr_conf = float(min_ocr_conf if min_ocr_conf is not None else vote_cfg.get("min_ocr_conf", 0.0))
 
@@ -361,7 +383,8 @@ class SmartTrafficALPRPipeline:
             valid_bonus=float(vote_cfg.get("valid_bonus", 1.5)),
             invalid_weight=float(vote_cfg.get("invalid_weight", 0.5)),
         )
-        registry = PlateIdentityRegistry()
+        live_registry = PlateIdentityRegistry()
+        display_id_map: dict[int, int] = {}
         lock_skip_votes = int(vote_cfg.get("lock_skip_votes", 5))
         lock_skip_conf = float(vote_cfg.get("lock_skip_conf", 0.80))
 
@@ -396,6 +419,8 @@ class SmartTrafficALPRPipeline:
             model_path=self.vehicle_tracker.model_path,
             conf=self.vehicle_tracker.conf,
             classes=self.vehicle_tracker.classes,
+            tracker=self.vehicle_tracker.tracker,
+            agnostic_nms=self.vehicle_tracker.agnostic_nms,
         )
         vehicle_meta: dict[int, dict] = {}
         last_vehicles: list[TrackedVehicle] = []
@@ -415,19 +440,28 @@ class SmartTrafficALPRPipeline:
                 if frame_idx % stride == 0:
                     vehicles = tracker.track_frame(frame)
                     for veh in vehicles:
+                        if veh.track_id not in display_id_map:
+                            display_id_map[veh.track_id] = len(display_id_map) + 1
                         meta = vehicle_meta.setdefault(
                             veh.track_id,
                             {
                                 "track_id": veh.track_id,
                                 "class_name": veh.class_name,
+                                "class_counts": Counter(),
+                                "hits": 0,
+                                "max_area": 0.0,
                                 "direction": "-",
                                 "crossed_at_sec": None,
                                 "first_seen_sec": round(timestamp_sec, 2),
                             },
                         )
+                        meta["hits"] += 1
+                        meta["class_counts"][veh.class_name] += 1
+                        meta["class_name"] = meta["class_counts"].most_common(1)[0][0]
+                        meta["max_area"] = max(meta["max_area"], float(veh.area))
                         direction = counter.update(
                             track_id=veh.track_id,
-                            class_name=veh.class_name,
+                            class_name=meta["class_name"],
                             point=veh.bottom_center,
                             frame_idx=frame_idx,
                             timestamp_sec=timestamp_sec,
@@ -485,8 +519,13 @@ class SmartTrafficALPRPipeline:
                         )
                         voter.update(plate.vehicle_track_id, obs, warped_crop=plate.warped_plate)
                         summary = voter.resolve(plate.vehicle_track_id)
-                        if summary is not None and summary.is_valid and summary.votes >= min_votes:
-                            registry.assign(summary.clean_plate)
+                        if (
+                            summary is not None
+                            and summary.is_valid
+                            and summary.votes >= min_votes
+                            and summary.confidence >= 0.65
+                        ):
+                            live_registry.assign(summary.clean_plate)
 
                     last_vehicles = vehicles
                     last_plates = plates
@@ -500,11 +539,12 @@ class SmartTrafficALPRPipeline:
                     plates,
                     voter,
                     counter,
-                    registry=registry,
+                    registry=live_registry,
                     min_votes=min_votes,
                     roi_y_range=(roi_y_min, roi_y_max),
                     draw_hud=draw_hud,
                     draw_line=draw_line,
+                    display_id_map=display_id_map,
                 )
                 writer.write(annotated)
 
@@ -548,24 +588,23 @@ class SmartTrafficALPRPipeline:
                     "votes": summary.votes if summary else 0,
                     "confidence": round(summary.confidence, 3) if summary else 0.0,
                     "sharpness": round(summary.best_sharpness, 1) if summary else 0.0,
+                    "hits": int(meta["hits"]),
+                    "max_area": round(float(meta["max_area"]), 1),
                     "crop_path": crop_file,
                 }
             )
 
         totals = counter.get_totals()
+        final_registry = PlateIdentityRegistry()
         recognized_records, unrecognized_records = consolidate_plate_records(
             raw_records=records,
-            registry=registry,
+            registry=final_registry,
             min_votes=min_votes,
+            min_track_hits=effective_min_hits,
+            min_vehicle_area=min_veh_area,
         )
 
-        tracked_counts = {
-            "total": len(vehicle_meta),
-            "motorcycle": sum(1 for m in vehicle_meta.values() if m["class_name"] == "motorcycle"),
-            "car": sum(1 for m in vehicle_meta.values() if m["class_name"] == "car"),
-            "bus": sum(1 for m in vehicle_meta.values() if m["class_name"] == "bus"),
-            "truck": sum(1 for m in vehicle_meta.values() if m["class_name"] == "truck"),
-        }
+        tracked_counts = compute_tracked_counts(recognized_records, unrecognized_records)
 
         export_rows = recognized_records if recognized_records else records
         pd.DataFrame(export_rows).to_csv(csv_out, index=False, encoding="utf-8-sig")

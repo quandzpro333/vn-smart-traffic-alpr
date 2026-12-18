@@ -26,7 +26,7 @@ CONFIG_PATH = PROJECT_ROOT / "configs" / "config.yaml"
 OUTPUTS_DIR = PROJECT_ROOT / "outputs"
 SAMPLES_DIR = PROJECT_ROOT / "samples"
 
-PIPELINE_CACHE_VERSION = "v4_clean_alpr"
+PIPELINE_CACHE_VERSION = "v5_accurate_counting"
 
 
 def _streamlit_stretch_kw() -> dict:
@@ -82,13 +82,20 @@ def _ensure_fresh_pipeline_class():
     import src.counter as counter_mod
     import src.plate_detector as plate_mod
     import src.plate_registry as registry_mod
+    import src.vehicle_tracker as tracker_mod
     import src.pipeline as pipeline_mod
 
     cls = pipeline_mod.SmartTrafficALPRPipeline
     upd_params = inspect.signature(cls.update_runtime_params).parameters
     vid_params = inspect.signature(cls.process_video).parameters
-    if "force_2line" not in upd_params or "draw_line" not in vid_params or "parking_config" in vid_params:
+    if (
+        "force_2line" not in upd_params
+        or "draw_line" not in vid_params
+        or "min_track_hits" not in vid_params
+        or "parking_config" in vid_params
+    ):
         importlib.reload(counter_mod)
+        importlib.reload(tracker_mod)
         importlib.reload(plate_mod)
         importlib.reload(registry_mod)
         importlib.reload(pipeline_mod)
@@ -145,6 +152,7 @@ def _get_configured_pipeline(
     if (
         "force_2line" not in inspect.signature(pipeline.update_runtime_params).parameters
         or "draw_line" not in inspect.signature(pipeline.process_video).parameters
+        or "min_track_hits" not in inspect.signature(pipeline.process_video).parameters
         or "parking_config" in inspect.signature(pipeline.process_video).parameters
     ):
         _load_pipeline.clear()
@@ -598,14 +606,7 @@ def main() -> None:
             unsafe_allow_html=True,
         )
 
-        frame_stride = st.radio(
-            "Tốc độ xử lý",
-            options=[1, 2, 3],
-            index=1,
-            horizontal=True,
-            format_func=lambda x: f"{x}x",
-            help="2x–3x nhảy khung hình để tăng tốc độ gấp 2–3 lần trên CPU.",
-        )
+        frame_stride = 1
 
         force_2line = st.checkbox(
             "Chỉ nhận biển 2 dòng",
@@ -739,7 +740,7 @@ def main() -> None:
                                 csv_path=str(out_csv),
                                 max_frames=int(max_frames_opt) if max_frames_opt > 0 else None,
                                 progress_callback=_on_progress,
-                                frame_stride=int(frame_stride),
+                                frame_stride=1,
                                 min_sharpness=float(min_sharpness),
                                 roi_y_range=roi_y_range,
                                 draw_hud=False,
@@ -784,7 +785,7 @@ def main() -> None:
                         st.video(str(vid_file))
                         c_info, c_dl = st.columns([2.2, 1.0])
                         c_info.caption(
-                            f"{vid_res.total_frames} khung hình · {getattr(vid_res, 'frame_stride', 1)}x · {vid_res.processing_fps:.1f} FPS"
+                            f"{vid_res.total_frames} khung hình · {vid_res.processing_fps:.1f} FPS"
                         )
                         c_dl.download_button(
                             "Tải video (.mp4)",

@@ -4,6 +4,7 @@ models:
   char_det_model: "weights/char_det_best.pt"
   ocr_backend: "yolo_char"
   fast_plate_ocr_model: "cct-s-v2-global-model"
+  tracker: "botsort.yaml"
 
 detection:
   vehicle_conf: 0.35
@@ -43,4 +44,6 @@ counting:
   invert_direction: false
   roi_y_min: 0.15
   roi_y_max: 0.98
-  frame_stride: 2
+  frame_stride: 1
+  min_track_hits: 5
+  min_vehicle_area_ratio: 0.006

@@ -26,7 +26,11 @@ from src.geometry import (
 from src.metrics import compute_cer, evaluate_predictions, format_ablation_markdown, levenshtein_distance
 from src.ocr import YOLOCharacterOCR
 from src.plate_detector import DetectedPlate, PlateSegmentDetector
-from src.plate_registry import PlateIdentityRegistry, consolidate_plate_records
+from src.plate_registry import (
+    PlateIdentityRegistry,
+    compute_tracked_counts,
+    consolidate_plate_records,
+)
 from src.vehicle_tracker import TrackedVehicle, VehicleTracker
 from src.vn_plate_rules import TO_LETTER, is_valid_vn_plate_format, is_valid_vn_province, normalize_vn_plate
 from src.voting import PlateObservation, TrackPlateVoter
@@ -510,6 +514,7 @@ def test_consolidate_plate_records_merges_tracks_and_filters_unrecognized():
 
     assert len(unrecognized_records) == 1
     assert unrecognized_records[0]["track_id"] == 40
+    assert unrecognized_records[0]["vehicle_id"] == "UNK-01"
     assert len(recognized_records) == 2
 
     moto_rec = [r for r in recognized_records if r["clean_plate"] == "59P253509"][0]
@@ -527,6 +532,149 @@ def test_consolidate_plate_records_merges_tracks_and_filters_unrecognized():
     forbidden_keys = {"fee_vnd", "ticket_type", "barrier_open", "barrier_status"}
     for rec in recognized_records:
         assert forbidden_keys.isdisjoint(rec.keys())
+
+
+def test_consolidate_sequential_ids_ghost_filter_and_tracked_counts():
+    registry = PlateIdentityRegistry()
+    raw_records = [
+        # Ghost track: too few hits -> dropped
+        {
+            "track_id": 2,
+            "vehicle_type": "car",
+            "first_seen_sec": 0.5,
+            "plate_text": "",
+            "clean_plate": "",
+            "is_valid_vn": False,
+            "votes": 0,
+            "confidence": 0.0,
+            "sharpness": 0.0,
+            "hits": 3,
+            "max_area": 10000.0,
+        },
+        # Distant tiny noise: max_area < 2500 -> dropped
+        {
+            "track_id": 5,
+            "vehicle_type": "car",
+            "first_seen_sec": 1.0,
+            "plate_text": "",
+            "clean_plate": "",
+            "is_valid_vn": False,
+            "votes": 0,
+            "confidence": 0.0,
+            "sharpness": 0.0,
+            "hits": 12,
+            "max_area": 1500.0,
+        },
+        # Surviving unrecognized tracks (non-sequential raw track_ids 42, 7, 19)
+        {
+            "track_id": 42,
+            "vehicle_type": "truck",
+            "first_seen_sec": 8.0,
+            "plate_text": "",
+            "clean_plate": "",
+            "is_valid_vn": False,
+            "votes": 0,
+            "confidence": 0.0,
+            "sharpness": 0.0,
+            "hits": 10,
+            "max_area": 12000.0,
+        },
+        {
+            "track_id": 7,
+            "vehicle_type": "motorcycle",
+            "first_seen_sec": 2.0,
+            "plate_text": "",
+            "clean_plate": "",
+            "is_valid_vn": False,
+            "votes": 0,
+            "confidence": 0.0,
+            "sharpness": 0.0,
+            "hits": 8,
+            "max_area": 8000.0,
+        },
+        {
+            "track_id": 19,
+            "vehicle_type": "car",
+            "first_seen_sec": 5.0,
+            "plate_text": "",
+            "clean_plate": "",
+            "is_valid_vn": False,
+            "votes": 0,
+            "confidence": 0.0,
+            "sharpness": 0.0,
+            "hits": 9,
+            "max_area": 9000.0,
+        },
+        # Valid recognized plate with low hits=2 must still be kept!
+        {
+            "track_id": 31,
+            "vehicle_type": "motorcycle",
+            "first_seen_sec": 6.0,
+            "plate_text": "29C-272.23",
+            "clean_plate": "29C27223",
+            "is_valid_vn": True,
+            "votes": 2,
+            "confidence": 0.88,
+            "sharpness": 40.0,
+            "hits": 2,
+            "max_area": 2000.0,
+            "crop_path": "crop31.jpg",
+        },
+        # Earlier valid plate split across two tracks -> merged as XE-01
+        {
+            "track_id": 14,
+            "vehicle_type": "car",
+            "first_seen_sec": 3.0,
+            "plate_text": "30A-123.45",
+            "clean_plate": "30A12345",
+            "is_valid_vn": True,
+            "votes": 3,
+            "confidence": 0.90,
+            "sharpness": 50.0,
+            "hits": 15,
+            "max_area": 20000.0,
+            "crop_path": "crop14.jpg",
+        },
+        {
+            "track_id": 22,
+            "vehicle_type": "car",
+            "first_seen_sec": 4.0,
+            "plate_text": "30A-123.45",
+            "clean_plate": "30A12345",
+            "is_valid_vn": True,
+            "votes": 4,
+            "confidence": 0.92,
+            "sharpness": 70.0,
+            "hits": 18,
+            "max_area": 22000.0,
+            "crop_path": "crop22.jpg",
+        },
+    ]
+
+    recognized, unrecognized = consolidate_plate_records(
+        raw_records=raw_records,
+        registry=registry,
+        min_votes=2,
+        min_track_hits=5,
+        min_vehicle_area=2500.0,
+    )
+
+    assert [r["vehicle_id"] for r in recognized] == ["XE-01", "XE-02"]
+    assert recognized[0]["clean_plate"] == "30A12345"
+    assert recognized[0]["track_ids"] == "14, 22"
+    assert recognized[1]["clean_plate"] == "29C27223"
+
+    assert [r["vehicle_id"] for r in unrecognized] == ["UNK-01", "UNK-02", "UNK-03"]
+    assert [r["track_id"] for r in unrecognized] == [7, 19, 42]
+
+    counts = compute_tracked_counts(recognized, unrecognized)
+    assert counts == {
+        "total": len(recognized) + len(unrecognized),
+        "motorcycle": 2,
+        "car": 2,
+        "bus": 0,
+        "truck": 1,
+    }
 
 
 def test_line_crossing_counter_invert_direction_and_class_directions():

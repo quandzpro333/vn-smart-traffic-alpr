@@ -43,12 +43,14 @@ class VehicleTracker:
         model_path: str = "yolo11n.pt",
         conf: float = 0.35,
         classes: dict[int, str] | None = None,
-        tracker: str = "bytetrack.yaml",
+        tracker: str = "botsort.yaml",
+        agnostic_nms: bool = True,
     ) -> None:
         self.model_path = model_path
         self.conf = float(conf)
         self.classes = dict(classes) if classes is not None else dict(DEFAULT_VEHICLE_CLASSES)
         self.tracker = tracker
+        self.agnostic_nms = bool(agnostic_nms)
         self._model = None
 
     def _ensure_model(self) -> None:
@@ -80,6 +82,7 @@ class VehicleTracker:
             conf=self.conf,
             classes=target_cls,
             tracker=self.tracker,
+            agnostic_nms=self.agnostic_nms,
             verbose=False,
         )
         if not results:
