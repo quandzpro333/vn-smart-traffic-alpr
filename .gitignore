@@ -30,7 +30,7 @@ outputs/*
 data/
 *.mp4
 !samples/
-!samples/test_1.mp4
+!samples/*.mp4
 *.avi
 *.mov
 *.mkv

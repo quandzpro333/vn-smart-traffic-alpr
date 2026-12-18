@@ -82,6 +82,27 @@ def _render_svg(svg_path: Path, caption: str = "") -> None:
         st.caption(caption)
 
 
+def _get_sample_videos() -> list[tuple[str, Path]]:
+    """Return available built-in sample videos in prioritized label order."""
+    labeled: list[tuple[str, Path]] = []
+    preferred = [
+        ("test_6.mp4", "Xe máy Vào/Ra (test_6.mp4)"),
+        ("test_1.mp4", "Ô tô & Xe máy 2 chiều (test_1.mp4)"),
+        ("test_2.mp4", "Luồng xe cổng 2 chiều (test_2.mp4)"),
+    ]
+    seen: set[str] = set()
+    for fname, label in preferred:
+        path = SAMPLES_DIR / fname
+        if path.exists():
+            labeled.append((label, path))
+            seen.add(fname)
+    if SAMPLES_DIR.exists():
+        for path in sorted(SAMPLES_DIR.glob("*.mp4")):
+            if path.name not in seen:
+                labeled.append((path.name, path))
+    return labeled
+
+
 def _load_training_csv(csv_path: Path) -> pd.DataFrame | None:
     if not csv_path.exists():
         return None
@@ -207,12 +228,20 @@ def _inject_theme_css(dark_mode: bool) -> None:
     st.markdown(
         f"""
         <style>
+        @import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
         :root {{
             {tokens}
         }}
         .stApp, [data-testid="stAppViewContainer"] {{
             background-color: var(--bg);
             color: var(--fg);
+        }}
+        .stApp, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+        .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button,
+        .lp-topbar, .lp-heading, .lp-table, .lp-decision,
+        .lp-bar-meta, .lp-strip-lbl, .lp-status-inline,
+        .lp-standby-msg, .lp-empty-box {{
+            font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
         }}
         header[data-testid="stHeader"] {{
             background: transparent;
@@ -379,6 +408,7 @@ def _inject_theme_css(dark_mode: bool) -> None:
             margin-bottom: 2px;
         }}
         .lp-strip-val {{
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             font-size: 1.2rem;
             font-weight: 600;
             font-variant-numeric: tabular-nums;
@@ -423,7 +453,7 @@ def _inject_theme_css(dark_mode: bool) -> None:
         }}
         .lp-plate {{
             display: inline-block;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             font-weight: 700;
             font-size: 0.84rem;
             letter-spacing: 0.05em;
@@ -435,7 +465,7 @@ def _inject_theme_css(dark_mode: bool) -> None:
             white-space: nowrap;
         }}
         .lp-uid {{
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             font-size: 0.78rem;
             color: var(--muted);
             font-weight: 600;
@@ -457,7 +487,7 @@ def _inject_theme_css(dark_mode: bool) -> None:
             position: absolute;
             top: 10px;
             left: 12px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
             font-size: 0.72rem;
             color: #A1A1AA;
             letter-spacing: 0.04em;
@@ -980,9 +1010,10 @@ def main() -> None:
     )
 
     with tab_vid:
-        sample_vid_path = SAMPLES_DIR / "test_1.mp4"
+        sample_videos = _get_sample_videos()
+        sample_map = {lbl: path for lbl, path in sample_videos}
         with st.container(border=True):
-            c_up, c_opt, c_btn = st.columns([2.4, 1.2, 0.9], gap="medium")
+            c_up, c_opt, c_btn = st.columns([2.2, 1.4, 0.9], gap="medium")
             with c_up:
                 uploaded_vid = st.file_uploader(
                     "Video camera cổng (.mp4, .avi, .mov)",
@@ -996,16 +1027,18 @@ def main() -> None:
                     value=0,
                     step=50,
                 )
-                use_sample_vid = False
-                if sample_vid_path.exists():
-                    use_sample_vid = st.checkbox("Dùng video mẫu (test_1.mp4)", value=False)
+                sample_choice = st.selectbox(
+                    "Video mẫu có sẵn",
+                    options=["Không dùng"] + list(sample_map.keys()),
+                )
+                selected_sample_path = sample_map.get(sample_choice)
             with c_btn:
                 st.write("")
                 st.write("")
                 run_video_clicked = st.button(
                     "Bắt đầu phân tích",
                     type="primary",
-                    disabled=not (uploaded_vid is not None or use_sample_vid),
+                    disabled=not (uploaded_vid is not None or selected_sample_path is not None),
                     **_STRETCH_KW,
                 )
 
@@ -1022,8 +1055,10 @@ def main() -> None:
                     if uploaded_vid is not None:
                         in_video = tmp_path / uploaded_vid.name
                         in_video.write_bytes(uploaded_vid.read())
+                    elif selected_sample_path is not None:
+                        in_video = selected_sample_path
                     else:
-                        in_video = sample_vid_path
+                        in_video = None
 
                     run_out_dir = OUTPUTS_DIR / "last_video_run"
                     run_out_dir.mkdir(parents=True, exist_ok=True)
@@ -1086,7 +1121,7 @@ def main() -> None:
                                 <span>CAM-01 · STANDBY</span>
                             </div>
                             <div class="lp-standby-msg">
-                                Chưa có luồng video. Tải lên video cổng hoặc chọn mẫu <strong>test_1.mp4</strong> ở trên để bắt đầu.
+                                Chưa có luồng video. Tải lên video cổng hoặc chọn một video mẫu (<strong>test_6.mp4</strong>, <strong>test_1.mp4</strong>, <strong>test_2.mp4</strong>) ở trên để bắt đầu.
                             </div>
                         </div>
                         """,
