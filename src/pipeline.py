@@ -15,8 +15,8 @@ import pandas as pd
 from src.counter import LineCrossingCounter
 from src.geometry import compute_sharpness
 from src.ocr import BasePlateOCR, OCRResult, create_ocr_backend
-from src.parking import ParkingConfig, ParkingManager, PlateIdentityRegistry
 from src.plate_detector import DetectedPlate, PlateSegmentDetector
+from src.plate_registry import PlateIdentityRegistry, consolidate_plate_records
 from src.vehicle_tracker import TrackedVehicle, VehicleTracker
 from src.voting import PlateObservation, TrackPlateSummary, TrackPlateVoter
 
@@ -63,10 +63,10 @@ class VideoAnalysisResult:
     vehicle_records: list[dict]
     video_codec: str = "unknown"
     is_h264: bool = False
-    parking_records: list[dict] = field(default_factory=list)
+    recognized_records: list[dict] = field(default_factory=list)
     unrecognized_records: list[dict] = field(default_factory=list)
-    parking_stats: dict = field(default_factory=dict)
     frame_stride: int = 1
+    tracked_counts: dict[str, int] = field(default_factory=dict)
 
 
 def _transcode_to_h264(video_path: Path) -> bool:
@@ -147,6 +147,7 @@ def _draw_video_overlay(
     min_votes: int = 2,
     roi_y_range: tuple[float, float] = (0.0, 1.0),
     draw_hud: bool = False,
+    draw_line: bool = True,
 ) -> np.ndarray:
     canvas = frame_bgr.copy()
     if cv2 is None:
@@ -163,10 +164,10 @@ def _draw_video_overlay(
         label_y = max(18, int(round(roi_min * h)) - 6)
         cv2.putText(canvas, "Vung doc bien (ROI)", (14, label_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 220, 0), 1)
 
-    # Draw virtual counting line
-    p1 = (int(round(counter.p1[0])), int(round(counter.p1[1])))
-    p2 = (int(round(counter.p2[0])), int(round(counter.p2[1])))
-    cv2.line(canvas, p1, p2, (0, 255, 255), 2)
+    if draw_line:
+        p1 = (int(round(counter.p1[0])), int(round(counter.p1[1])))
+        p2 = (int(round(counter.p2[0])), int(round(counter.p2[1])))
+        cv2.line(canvas, p1, p2, (0, 255, 255), 2)
 
     # Draw tracked vehicles & locked plates
     for veh in vehicles:
@@ -182,7 +183,7 @@ def _draw_video_overlay(
             tag = f"{uid} | {summary.locked_plate}"
             color = (0, 220, 120)
         else:
-            tag = f"#{veh.track_id} {veh.class_name} | ..."
+            tag = f"#{veh.track_id} {veh.class_name}"
             color = (255, 170, 0)
         cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
         cv2.rectangle(canvas, (x1, max(0, y1 - 22)), (x1 + max(140, len(tag) * 9), y1), color, -1)
@@ -232,7 +233,7 @@ class SmartTrafficALPRPipeline:
             enable_warp=bool(geo_cfg.get("enable_perspective_warp", True)),
             enable_enhancement=bool(geo_cfg.get("enable_enhancement", False)),
             min_plate_area=float(vote_cfg.get("min_plate_area", 400)),
-            force_2line=bool(config.get("parking", {}).get("force_2line", False)),
+            force_2line=bool(geo_cfg.get("force_2line", False)),
         )
         selected_backend = ocr_backend or models_cfg.get("ocr_backend", "yolo_char")
         self.ocr: BasePlateOCR = create_ocr_backend(selected_backend, config)
@@ -316,9 +317,9 @@ class SmartTrafficALPRPipeline:
         roi_y_range: tuple[float, float] | None = None,
         invert_direction: bool | None = None,
         draw_hud: bool = False,
-        parking_config: ParkingConfig | None = None,
+        draw_line: bool = True,
     ) -> VideoAnalysisResult:
-        """Process a traffic video: track vehicles, count line crossings, and vote plates."""
+        """Process a traffic video: track vehicles, detect & rectify plates, and vote across frames."""
         if cv2 is None:
             raise RuntimeError("OpenCV (cv2) is required to process videos.")
 
@@ -333,7 +334,6 @@ class SmartTrafficALPRPipeline:
 
         cnt_cfg = self.config.get("counting", {})
         vote_cfg = self.config.get("voting", {})
-        park_cfg_raw = self.config.get("parking", {})
 
         y_ratio = float(line_y_ratio if line_y_ratio is not None else cnt_cfg.get("line_y_ratio", 0.62))
         x1_ratio = float(cnt_cfg.get("line_x1_ratio", 0.05))
@@ -392,7 +392,11 @@ class SmartTrafficALPRPipeline:
             cap.release()
             raise RuntimeError("Không thể khởi tạo VideoWriter để xuất video đầu ra.")
 
-        self.vehicle_tracker.reset()
+        tracker = VehicleTracker(
+            model_path=self.vehicle_tracker.model_path,
+            conf=self.vehicle_tracker.conf,
+            classes=self.vehicle_tracker.classes,
+        )
         vehicle_meta: dict[int, dict] = {}
         last_vehicles: list[TrackedVehicle] = []
         last_plates: list[DetectedPlate] = []
@@ -409,7 +413,7 @@ class SmartTrafficALPRPipeline:
 
                 timestamp_sec = frame_idx / fps
                 if frame_idx % stride == 0:
-                    vehicles = self.vehicle_tracker.track_frame(frame)
+                    vehicles = tracker.track_frame(frame)
                     for veh in vehicles:
                         meta = vehicle_meta.setdefault(
                             veh.track_id,
@@ -500,6 +504,7 @@ class SmartTrafficALPRPipeline:
                     min_votes=min_votes,
                     roi_y_range=(roi_y_min, roi_y_max),
                     draw_hud=draw_hud,
+                    draw_line=draw_line,
                 )
                 writer.write(annotated)
 
@@ -547,24 +552,22 @@ class SmartTrafficALPRPipeline:
                 }
             )
 
-        effective_parking_cfg = parking_config or ParkingConfig(
-            capacity_motorcycle=int(park_cfg_raw.get("capacity_motorcycle", 50)),
-            capacity_car=int(park_cfg_raw.get("capacity_car", 20)),
-            fee_motorcycle_vnd=int(park_cfg_raw.get("fee_motorcycle_vnd", 5000)),
-            fee_car_vnd=int(park_cfg_raw.get("fee_car_vnd", 30000)),
-        )
         totals = counter.get_totals()
-        parking_records, unrecognized_records, parking_stats = ParkingManager(
-            effective_parking_cfg
-        ).consolidate_records(
+        recognized_records, unrecognized_records = consolidate_plate_records(
             raw_records=records,
             registry=registry,
-            class_directions=counter.get_class_directions(),
-            totals=totals,
             min_votes=min_votes,
         )
 
-        export_rows = parking_records if parking_records else records
+        tracked_counts = {
+            "total": len(vehicle_meta),
+            "motorcycle": sum(1 for m in vehicle_meta.values() if m["class_name"] == "motorcycle"),
+            "car": sum(1 for m in vehicle_meta.values() if m["class_name"] == "car"),
+            "bus": sum(1 for m in vehicle_meta.values() if m["class_name"] == "bus"),
+            "truck": sum(1 for m in vehicle_meta.values() if m["class_name"] == "truck"),
+        }
+
+        export_rows = recognized_records if recognized_records else records
         pd.DataFrame(export_rows).to_csv(csv_out, index=False, encoding="utf-8-sig")
 
         return VideoAnalysisResult(
@@ -578,8 +581,8 @@ class SmartTrafficALPRPipeline:
             vehicle_records=records,
             video_codec=final_codec,
             is_h264=is_h264,
-            parking_records=parking_records,
+            recognized_records=recognized_records,
             unrecognized_records=unrecognized_records,
-            parking_stats=parking_stats,
             frame_stride=stride,
+            tracked_counts=tracked_counts,
         )

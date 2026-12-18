@@ -24,6 +24,7 @@ geometry:
   aspect_ratio_threshold: 2.2
   enable_perspective_warp: true
   enable_enhancement: false
+  force_2line: false
 
 voting:
   min_votes: 2
@@ -43,10 +44,3 @@ counting:
   roi_y_min: 0.15
   roi_y_max: 0.98
   frame_stride: 2
-
-parking:
-  capacity_motorcycle: 50
-  capacity_car: 20
-  fee_motorcycle_vnd: 5000
-  fee_car_vnd: 30000
-  force_2line: false

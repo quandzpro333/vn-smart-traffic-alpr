@@ -15,12 +15,8 @@ secondaryBackgroundColor = "#111113"
 textColor = "#FAFAFA"
 borderColor = "#27272A"
 
-[theme.light]
-primaryColor = "#18181B"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#FAFAFA"
-textColor = "#09090B"
-borderColor = "#E4E4E7"
+[server]
+maxUploadSize = 500
 
 [browser]
 gatherUsageStats = false

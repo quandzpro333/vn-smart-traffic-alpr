@@ -25,8 +25,8 @@ from src.geometry import (
 )
 from src.metrics import compute_cer, evaluate_predictions, format_ablation_markdown, levenshtein_distance
 from src.ocr import YOLOCharacterOCR
-from src.parking import ParkingConfig, ParkingManager, PlateIdentityRegistry
 from src.plate_detector import DetectedPlate, PlateSegmentDetector
+from src.plate_registry import PlateIdentityRegistry, consolidate_plate_records
 from src.vehicle_tracker import TrackedVehicle, VehicleTracker
 from src.vn_plate_rules import TO_LETTER, is_valid_vn_plate_format, is_valid_vn_province, normalize_vn_plate
 from src.voting import PlateObservation, TrackPlateVoter
@@ -449,24 +449,12 @@ def test_plate_identity_registry_same_plate_same_id():
     assert registry.get("99A-999.99") is None
 
 
-def test_parking_manager_merges_fragmented_tracks_and_calculates_fee_and_occupancy():
-    cfg = ParkingConfig(
-        capacity_motorcycle=50,
-        capacity_car=20,
-        fee_motorcycle_vnd=5000,
-        fee_car_vnd=30000,
-        monthly_pass_plates={"29C27223"},
-        blacklist_plates={"51A99999"},
-        merge_window_sec=15.0,
-    )
+def test_consolidate_plate_records_merges_tracks_and_filters_unrecognized():
     registry = PlateIdentityRegistry()
     raw_records = [
-        # Two fragmented tracks of the same motorcycle crossing IN within merge window
         {
             "track_id": 3,
             "vehicle_type": "motorcycle",
-            "direction": "-",
-            "crossed_at_sec": None,
             "first_seen_sec": 1.0,
             "plate_text": "59P2-535.09",
             "clean_plate": "59P253509",
@@ -479,8 +467,6 @@ def test_parking_manager_merges_fragmented_tracks_and_calculates_fee_and_occupan
         {
             "track_id": 11,
             "vehicle_type": "motorcycle",
-            "direction": "IN",
-            "crossed_at_sec": 4.2,
             "first_seen_sec": 3.5,
             "plate_text": "59P2-535.09",
             "clean_plate": "59P253509",
@@ -490,27 +476,9 @@ def test_parking_manager_merges_fragmented_tracks_and_calculates_fee_and_occupan
             "sharpness": 90.0,
             "crop_path": "crop11.jpg",
         },
-        # Same motorcycle leaves later -> keeps same XE-01, charges fee on OUT
-        {
-            "track_id": 25,
-            "vehicle_type": "motorcycle",
-            "direction": "OUT",
-            "crossed_at_sec": 120.5,
-            "first_seen_sec": 119.0,
-            "plate_text": "59P2-535.09",
-            "clean_plate": "59P253509",
-            "is_valid_vn": True,
-            "votes": 5,
-            "confidence": 0.88,
-            "sharpness": 70.0,
-            "crop_path": "crop25.jpg",
-        },
-        # Monthly pass car leaving -> 0 VND, opens barrier
         {
             "track_id": 30,
             "vehicle_type": "car",
-            "direction": "OUT",
-            "crossed_at_sec": 15.0,
             "first_seen_sec": 14.0,
             "plate_text": "29C-272.23",
             "clean_plate": "29C27223",
@@ -520,27 +488,9 @@ def test_parking_manager_merges_fragmented_tracks_and_calculates_fee_and_occupan
             "sharpness": 60.0,
             "crop_path": "crop30.jpg",
         },
-        # Blacklisted car -> barrier locked
-        {
-            "track_id": 35,
-            "vehicle_type": "car",
-            "direction": "IN",
-            "crossed_at_sec": 20.0,
-            "first_seen_sec": 19.5,
-            "plate_text": "51A-999.99",
-            "clean_plate": "51A99999",
-            "is_valid_vn": True,
-            "votes": 5,
-            "confidence": 0.91,
-            "sharpness": 55.0,
-            "crop_path": "crop35.jpg",
-        },
-        # Blurry / unrecognized partial noise -> separated cleanly
         {
             "track_id": 40,
             "vehicle_type": "motorcycle",
-            "direction": "-",
-            "crossed_at_sec": None,
             "first_seen_sec": 25.0,
             "plate_text": "3605",
             "clean_plate": "3605",
@@ -551,53 +501,32 @@ def test_parking_manager_merges_fragmented_tracks_and_calculates_fee_and_occupan
             "crop_path": "crop40.jpg",
         },
     ]
-    class_directions = {
-        "motorcycle": {"in": 3, "out": 1, "total": 4},
-        "car": {"in": 2, "out": 1, "total": 3},
-        "bus": {"in": 0, "out": 0, "total": 0},
-        "truck": {"in": 0, "out": 0, "total": 0},
-    }
-    totals = {"total": 7, "in": 5, "out": 2, "motorcycle": 4, "car": 3, "bus": 0, "truck": 0}
 
-    parking_records, unrecognized_records, stats = ParkingManager(cfg).consolidate_records(
+    recognized_records, unrecognized_records = consolidate_plate_records(
         raw_records=raw_records,
         registry=registry,
-        class_directions=class_directions,
-        totals=totals,
         min_votes=2,
     )
 
     assert len(unrecognized_records) == 1
     assert unrecognized_records[0]["track_id"] == 40
+    assert len(recognized_records) == 2
 
-    # Motorcycle had IN (tracks 3+11 merged) and OUT (track 25), both with same XE-01
-    moto_records = [r for r in parking_records if r["clean_plate"] == "59P253509"]
-    assert len(moto_records) == 2
-    assert moto_records[0]["vehicle_id"] == moto_records[1]["vehicle_id"] == "XE-01"
-    assert moto_records[0]["direction"] == "IN"
-    assert moto_records[0]["votes"] == 10
-    assert moto_records[0]["track_ids"] == "3, 11"
-    assert moto_records[0]["crop_path"] == "crop11.jpg"
-    assert moto_records[1]["direction"] == "OUT"
-    assert moto_records[1]["fee_vnd"] == 5000
-    assert moto_records[1]["barrier_open"] is True
-    assert moto_records[1]["duration_sec"] == pytest.approx(116.3, abs=0.1)
+    moto_rec = [r for r in recognized_records if r["clean_plate"] == "59P253509"][0]
+    assert moto_rec["vehicle_id"] == "XE-01"
+    assert moto_rec["votes"] == 10
+    assert moto_rec["track_ids"] == "3, 11"
+    assert moto_rec["crop_path"] == "crop11.jpg"
+    assert moto_rec["event_time_sec"] == pytest.approx(1.0)
+    assert moto_rec["confidence"] == pytest.approx(0.90)
 
-    monthly_rec = [r for r in parking_records if r["clean_plate"] == "29C27223"][0]
-    assert monthly_rec["ticket_type"] == "Vé tháng"
-    assert monthly_rec["fee_vnd"] == 0
-    assert monthly_rec["barrier_open"] is True
+    car_rec = [r for r in recognized_records if r["clean_plate"] == "29C27223"][0]
+    assert car_rec["vehicle_id"] == "XE-02"
+    assert car_rec["vehicle_type_vi"] == "Ô tô"
 
-    black_rec = [r for r in parking_records if r["clean_plate"] == "51A99999"][0]
-    assert black_rec["ticket_type"] == "Cảnh báo"
-    assert black_rec["barrier_open"] is False
-    assert "KHÓA BARIE" in black_rec["barrier_status"]
-
-    assert stats["parked_moto"] == 2
-    assert stats["free_moto"] == 48
-    assert stats["parked_car"] == 1
-    assert stats["free_car"] == 19
-    assert stats["total_revenue_vnd"] == 5000
+    forbidden_keys = {"fee_vnd", "ticket_type", "barrier_open", "barrier_status"}
+    for rec in recognized_records:
+        assert forbidden_keys.isdisjoint(rec.keys())
 
 
 def test_line_crossing_counter_invert_direction_and_class_directions():

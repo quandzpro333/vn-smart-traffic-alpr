@@ -1,10 +1,10 @@
-# Hệ thống Bãi đỗ xe Thông minh & Nhận diện Biển số Xe Việt Nam (ALPR)
+# Hệ thống Nhận diện Phương tiện & Đọc Biển số Xe Việt Nam (VN-ALPR)
 
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://quandzpro333-vn-smart-traffic-alpr-app-gnmgwd.streamlit.app/)
 
 > **Demo trực tuyến (Streamlit Community Cloud):** https://quandzpro333-vn-smart-traffic-alpr-app-gnmgwd.streamlit.app/
 
-Đồ án môn học Deep Learning cho bài toán **Camera cố định tại cổng Bãi đỗ xe Thông minh**, kết hợp **Phương án 4** (Phân đoạn vùng biển số → Tách 4 góc → Kéo phẳng phối cảnh) và **Gói mở rộng 3A** (ByteTrack + Đếm xe Vào/Ra qua vạch ảo + Bỏ phiếu đa khung hình + Tự động tính phí & đóng/mở barie theo biển số).
+Đồ án môn học Deep Learning cho bài toán **Nhận diện phương tiện & Đọc biển số xe Việt Nam** trên video và ảnh tĩnh, kết hợp **Phương án 4** (Phân đoạn vùng biển số → Tách 4 góc → Kéo phẳng phối cảnh) và **ByteTrack + Bỏ phiếu đa khung hình (Multi-frame Temporal Voting)** để chốt biển số chính xác và gán mã định danh thống nhất cho từng xe.
 
 ---
 
@@ -39,9 +39,9 @@ Video / Ảnh giao thông
 
 ```text
 vn-smart-traffic-alpr/
-├── app.py                              # Giao diện Demo Streamlit (Ảnh + Video + Ablation)
+├── app.py                              # Giao diện Demo Streamlit Dark Mode (Video + Ảnh)
 ├── requirements.txt                    # Thư viện Python cần thiết
-├── configs/config.yaml                 # Cấu hình model, ngưỡng tin cậy, kích thước warp, vạch đếm
+├── configs/config.yaml                 # Cấu hình model, ngưỡng tin cậy, kích thước warp, ROI
 ├── notebooks/
 │   ├── 01_train_plate_seg_colab.ipynb  # Colab train YOLO11n-seg (biển 1 dòng / 2 dòng)
 │   └── 02_train_char_det_colab.ipynb   # Colab train YOLO11n nhận diện 36 ký tự
@@ -52,8 +52,8 @@ vn-smart-traffic-alpr/
 │   ├── vn_plate_rules.py               # Chuẩn hóa & kiểm tra định dạng biển số Việt Nam
 │   ├── char_sorter.py                  # NMS ký tự + phân tách 2 dòng biển vuông VN
 │   ├── voting.py                       # Bỏ phiếu đa khung hình & chọn ảnh crop nét nhất
-│   ├── counter.py                      # Bộ đếm lưu lượng qua vạch ảo (IN/OUT, đảo chiều, từng loại xe)
-│   ├── parking.py                      # Định danh chung theo biển số (XE-01), tính phí, vé tháng & barie
+│   ├── counter.py                      # Bộ đếm lưu lượng qua vạch ảo (LineCrossingCounter)
+│   ├── plate_registry.py               # Định danh chung theo biển số (XE-01) và hợp nhất kết quả OCR
 │   ├── metrics.py                      # Exact Match Accuracy, CER, Valid Format Rate
 │   ├── vehicle_tracker.py              # YOLO11n + ByteTrack
 │   ├── plate_detector.py               # YOLO11n-seg + lọc tỉ lệ khung + ghép biển số với xe
