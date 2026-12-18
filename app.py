@@ -1,4 +1,4 @@
-"""Streamlit Web Demo for SmartPark VN — Fixed-Camera Smart Parking & Plate Recognition."""
+"""Streamlit Operator Console for Fixed-Camera Smart Parking & Plate Recognition."""
 
 from __future__ import annotations
 
@@ -69,13 +69,13 @@ def _resolve_path(rel_or_abs: str) -> Path:
 
 
 def _render_svg(svg_path: Path, caption: str = "") -> None:
-    """Render an SVG file safely via base64 HTML (never pass SVG to st.image)."""
+    """Render an SVG file via base64 HTML on a clean light plot surface (never st.image)."""
     if not svg_path.exists():
         return
     b64 = base64.b64encode(svg_path.read_bytes()).decode("ascii")
     st.markdown(
         f'<img src="data:image/svg+xml;base64,{b64}" alt="{html.escape(caption)}" '
-        f'style="width:100%;height:auto;background:#ffffff;border:1px solid #E2E8F0;border-radius:10px;padding:8px;" />',
+        f'style="width:100%;height:auto;background:#FAFAFA;border:1px solid var(--border);border-radius:6px;padding:8px;" />',
         unsafe_allow_html=True,
     )
     if caption:
@@ -108,7 +108,7 @@ def _ensure_fresh_pipeline_class():
     return cls
 
 
-@st.cache_resource(show_spinner="Đang nạp mô hình YOLO/OCR vào bộ nhớ...")
+@st.cache_resource(show_spinner="Đang nạp mô hình vào bộ nhớ...")
 def _load_pipeline(
     vehicle_model: str,
     plate_seg_model: str,
@@ -168,284 +168,388 @@ def _get_configured_pipeline(
     return pipeline
 
 
-def _inject_custom_css() -> None:
-    st.markdown(
+def _inject_theme_css(dark_mode: bool) -> None:
+    if dark_mode:
+        tokens = """
+            --bg: #09090B;
+            --surface: #111113;
+            --surface-2: #18181B;
+            --border: #27272A;
+            --border-strong: #3F3F46;
+            --fg: #FAFAFA;
+            --muted: #A1A1AA;
+            --subtle: #71717A;
+            --btn-bg: #FAFAFA;
+            --btn-fg: #09090B;
+            --ok: #22C55E;
+            --err: #EF4444;
+            --warn: #F59E0B;
+            --hover: rgba(255, 255, 255, 0.03);
         """
+    else:
+        tokens = """
+            --bg: #FFFFFF;
+            --surface: #FAFAFA;
+            --surface-2: #F4F4F5;
+            --border: #E4E4E7;
+            --border-strong: #D4D4D8;
+            --fg: #09090B;
+            --muted: #52525B;
+            --subtle: #71717A;
+            --btn-bg: #18181B;
+            --btn-fg: #FAFAFA;
+            --ok: #16A34A;
+            --err: #DC2626;
+            --warn: #D97706;
+            --hover: rgba(9, 9, 11, 0.03);
+        """
+
+    st.markdown(
+        f"""
         <style>
-        .block-container {
-            padding-top: 1.25rem;
-            padding-bottom: 2.5rem;
-            max-width: 1400px;
-        }
-        #MainMenu, footer {
-            visibility: hidden;
-        }
-        header[data-testid="stHeader"] {
+        :root {{
+            {tokens}
+        }}
+        .stApp, [data-testid="stAppViewContainer"] {{
+            background-color: var(--bg);
+            color: var(--fg);
+        }}
+        header[data-testid="stHeader"] {{
             background: transparent;
-        }
-        section[data-testid="stSidebar"] {
-            background-color: #FFFFFF;
-            border-right: 1px solid #E2E8F0;
-        }
-        section[data-testid="stSidebar"] .block-container {
-            padding-top: 1.2rem;
-        }
-        div[data-testid="stVerticalBlockBorderWrapper"] {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0 !important;
-            border-radius: 12px !important;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-        }
-        div[data-testid="stTabs"] button[data-baseweb="tab"] {
+        }}
+        footer {{
+            visibility: hidden;
+        }}
+        .block-container {{
+            padding-top: 1.1rem;
+            padding-bottom: 2rem;
+            max-width: 1440px;
+        }}
+        section[data-testid="stSidebar"] {{
+            background-color: var(--surface);
+            border-right: 1px solid var(--border);
+        }}
+        section[data-testid="stSidebar"] .block-container {{
+            padding-top: 1rem;
+        }}
+        .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+        .stApp p, .stApp label, .stApp span,
+        section[data-testid="stSidebar"] p,
+        section[data-testid="stSidebar"] label,
+        section[data-testid="stSidebar"] span {{
+            color: var(--fg);
+        }}
+        .stApp [data-testid="stCaptionContainer"] p,
+        section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {{
+            color: var(--muted);
+            font-size: 0.82rem;
+        }}
+        div[data-testid="stVerticalBlockBorderWrapper"] {{
+            background-color: var(--surface);
+            border: 1px solid var(--border) !important;
+            border-radius: 6px !important;
+            box-shadow: none !important;
+        }}
+        div[data-testid="stTabs"] [data-baseweb="tab-list"] {{
+            border-bottom: 1px solid var(--border);
+            gap: 4px;
+        }}
+        div[data-testid="stTabs"] button[data-baseweb="tab"] {{
+            color: var(--muted);
+            font-size: 0.88rem;
+            font-weight: 500;
+            padding: 8px 14px;
+            border-bottom: 2px solid transparent;
+            background: transparent;
+        }}
+        div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {{
+            color: var(--fg);
             font-weight: 600;
-            font-size: 0.92rem;
-            color: #64748B;
-            padding: 10px 18px;
-        }
-        div[data-testid="stTabs"] button[data-baseweb="tab"][aria-selected="true"] {
-            color: #2563EB;
-            border-bottom-color: #2563EB;
-        }
-        div[data-testid="stTabs"] [data-baseweb="tab-list"] {
-            border-bottom: 1px solid #E2E8F0;
-            gap: 6px;
-        }
-        .sp-header {
+            border-bottom: 2px solid var(--fg);
+        }}
+        .stButton button[kind="primary"] {{
+            background-color: var(--btn-bg);
+            color: var(--btn-fg);
+            border: 1px solid var(--btn-bg);
+            border-radius: 6px;
+            font-weight: 600;
+            box-shadow: none;
+        }}
+        .stButton button[kind="primary"] p,
+        .stButton button[kind="primary"] span {{
+            color: var(--btn-fg);
+        }}
+        .stButton button[kind="secondary"],
+        .stDownloadButton button {{
+            background-color: var(--surface-2);
+            color: var(--fg);
+            border: 1px solid var(--border-strong);
+            border-radius: 6px;
+            font-weight: 500;
+            box-shadow: none;
+        }}
+        .stTextInput input,
+        .stNumberInput input,
+        .stTextArea textarea,
+        div[data-baseweb="select"] > div {{
+            background-color: var(--bg) !important;
+            color: var(--fg) !important;
+            border: 1px solid var(--border-strong) !important;
+            border-radius: 6px !important;
+        }}
+        [data-testid="stFileUploaderDropzone"] {{
+            background-color: var(--surface-2);
+            border: 1px dashed var(--border-strong);
+            border-radius: 6px;
+        }}
+        [data-testid="stExpander"] {{
+            background-color: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+        }}
+
+        /* Utilitarian operator components */
+        .lp-topbar {{
             display: flex;
-            justify-content: space-between;
             align-items: center;
+            justify-content: space-between;
             flex-wrap: wrap;
             gap: 12px;
-            padding-bottom: 14px;
-            margin-bottom: 14px;
-            border-bottom: 1px solid #E2E8F0;
-        }
-        .sp-brand-title {
-            font-size: 1.45rem;
-            font-weight: 700;
-            color: #0F172A;
-            letter-spacing: -0.02em;
-            line-height: 1.2;
-        }
-        .sp-brand-sub {
-            font-size: 0.85rem;
-            color: #64748B;
-            margin-top: 3px;
-        }
-        .sp-header-pills {
+            min-height: 40px;
+            padding-bottom: 10px;
+            margin-bottom: 12px;
+            border-bottom: 1px solid var(--border);
+        }}
+        .lp-title-row {{
             display: flex;
-            align-items: center;
-            flex-wrap: wrap;
+            align-items: baseline;
             gap: 8px;
-        }
-        .sp-section-label {
-            font-size: 0.78rem;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #475569;
-            margin-bottom: 10px;
-        }
-        .sp-pill {
+            flex-wrap: wrap;
+        }}
+        .lp-title {{
+            font-size: 1.15rem;
+            font-weight: 600;
+            color: var(--fg);
+            letter-spacing: -0.015em;
+        }}
+        .lp-crumb {{
+            font-size: 0.85rem;
+            color: var(--subtle);
+        }}
+        .lp-status-inline {{
             display: inline-flex;
             align-items: center;
-            gap: 5px;
-            padding: 3px 10px;
-            border-radius: 999px;
-            font-size: 0.76rem;
-            font-weight: 600;
-            line-height: 1.4;
-            border: 1px solid transparent;
-            white-space: nowrap;
-        }
-        .sp-pill-ok {
-            background: #ECFDF5;
-            color: #047857;
-            border-color: #A7F3D0;
-        }
-        .sp-pill-err {
-            background: #FEF2F2;
-            color: #B91C1C;
-            border-color: #FECACA;
-        }
-        .sp-pill-warn {
-            background: #FFFBEB;
-            color: #B45309;
-            border-color: #FDE68A;
-        }
-        .sp-pill-info {
-            background: #EFF6FF;
-            color: #1D4ED8;
-            border-color: #BFDBFE;
-        }
-        .sp-pill-neutral {
-            background: #F1F5F9;
-            color: #334155;
-            border-color: #CBD5E1;
-        }
-        .sp-plate {
+            gap: 7px;
+            font-size: 0.82rem;
+            color: var(--muted);
+            font-weight: 500;
+        }}
+        .lp-dot {{
             display: inline-block;
-            background: #FFFFFF;
-            color: #0F172A;
-            border: 1.5px solid #0F172A;
-            border-radius: 6px;
-            padding: 2px 9px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            font-weight: 800;
-            font-size: 0.86rem;
-            letter-spacing: 0.06em;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-        }
-        .sp-kpi-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 8px;
-            margin-bottom: 12px;
-        }
-        .sp-kpi-grid-2 {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
-            margin-top: 8px;
-            margin-bottom: 10px;
-        }
-        .sp-kpi-grid-4 {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 10px;
-        }
-        @media (max-width: 768px) {
-            .sp-kpi-grid-4 {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-        }
-        .sp-kpi {
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-            padding: 10px 12px;
-        }
-        .sp-kpi-label {
-            font-size: 0.72rem;
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }}
+        .lp-heading {{
+            font-size: 0.92rem;
             font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
-            color: #64748B;
-            margin-bottom: 4px;
-        }
-        .sp-kpi-val {
-            font-size: 1.32rem;
-            font-weight: 700;
-            font-variant-numeric: tabular-nums;
-            line-height: 1.15;
-            color: #0F172A;
-        }
-        .sp-kpi-sub {
-            font-size: 0.75rem;
-            color: #64748B;
-            margin-top: 3px;
-        }
-        .sp-occ-row {
+            color: var(--fg);
             margin-bottom: 10px;
-        }
-        .sp-occ-meta {
+        }}
+        .lp-strip {{
+            display: grid;
+            grid-auto-flow: column;
+            grid-auto-columns: minmax(0, 1fr);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg);
+            margin-bottom: 12px;
+        }}
+        .lp-strip-cell {{
+            padding: 9px 12px;
+            border-right: 1px solid var(--border);
+        }}
+        .lp-strip-cell:last-child {{
+            border-right: none;
+        }}
+        .lp-strip-lbl {{
+            font-size: 0.76rem;
+            color: var(--muted);
+            margin-bottom: 2px;
+        }}
+        .lp-strip-val {{
+            font-size: 1.2rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            line-height: 1.2;
+            color: var(--fg);
+        }}
+        .lp-strip-sub {{
+            font-size: 0.74rem;
+            color: var(--subtle);
+            margin-top: 2px;
+        }}
+        @media (max-width: 768px) {{
+            .lp-strip {{
+                grid-auto-flow: row;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }}
+            .lp-strip-cell {{
+                border-bottom: 1px solid var(--border);
+            }}
+        }}
+        .lp-bar-row {{
+            margin-bottom: 10px;
+        }}
+        .lp-bar-meta {{
             display: flex;
             justify-content: space-between;
             font-size: 0.80rem;
-            color: #334155;
+            color: var(--muted);
             margin-bottom: 4px;
-        }
-        .sp-occ-track {
+            font-variant-numeric: tabular-nums;
+        }}
+        .lp-bar-track {{
             width: 100%;
-            height: 6px;
-            background: #E2E8F0;
-            border-radius: 999px;
+            height: 3px;
+            background: var(--border);
+            border-radius: 2px;
             overflow: hidden;
-        }
-        .sp-occ-fill {
+        }}
+        .lp-bar-fill {{
             height: 100%;
-            border-radius: 999px;
-            transition: width 0.2s ease;
-        }
-        .sp-feed-item {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            padding: 8px 10px;
-            border: 1px solid #E2E8F0;
-            border-radius: 8px;
-            background: #F8FAFC;
-            margin-bottom: 6px;
-            flex-wrap: wrap;
-        }
-        .sp-feed-left {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .sp-uid {
+            border-radius: 2px;
+        }}
+        .lp-plate {{
+            display: inline-block;
             font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            font-size: 0.76rem;
             font-weight: 700;
-            color: #475569;
-            background: #E2E8F0;
-            padding: 2px 6px;
+            font-size: 0.84rem;
+            letter-spacing: 0.05em;
+            padding: 2px 7px;
             border-radius: 4px;
-        }
-        .sp-decision-banner {
-            border-radius: 10px;
-            padding: 12px 16px;
+            border: 1px solid var(--border-strong);
+            background: var(--surface-2);
+            color: var(--fg);
+            white-space: nowrap;
+        }}
+        .lp-uid {{
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.78rem;
+            color: var(--muted);
+            font-weight: 600;
+        }}
+        .lp-viewport {{
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: #000000;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            text-align: center;
+        }}
+        .lp-cam-tag {{
+            position: absolute;
+            top: 10px;
+            left: 12px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.72rem;
+            color: #A1A1AA;
+            letter-spacing: 0.04em;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }}
+        .lp-standby-msg {{
+            font-size: 0.86rem;
+            color: #71717A;
+            max-width: 420px;
+            line-height: 1.5;
+        }}
+        .lp-divider {{
+            height: 1px;
+            background: var(--border);
+            margin: 12px 0;
+        }}
+        .lp-event-row {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 7px 0;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.82rem;
+            flex-wrap: wrap;
+        }}
+        .lp-event-row:last-child {{
+            border-bottom: none;
+        }}
+        .lp-table-wrap {{
+            width: 100%;
+            overflow-x: auto;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg);
+        }}
+        .lp-table {{
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.84rem;
+            color: var(--fg);
+        }}
+        .lp-table th {{
+            text-align: left;
+            font-size: 0.76rem;
+            font-weight: 500;
+            color: var(--muted);
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--border);
+            background: var(--surface);
+            white-space: nowrap;
+        }}
+        .lp-table td {{
+            padding: 9px 12px;
+            border-bottom: 1px solid var(--border);
+            color: var(--fg);
+            font-variant-numeric: tabular-nums;
+            vertical-align: middle;
+            white-space: nowrap;
+        }}
+        .lp-table tbody tr:last-child td {{
+            border-bottom: none;
+        }}
+        .lp-table tbody tr:hover {{
+            background: var(--hover);
+        }}
+        .lp-num {{
+            text-align: right !important;
+        }}
+        .lp-decision {{
             display: flex;
             align-items: center;
             justify-content: space-between;
             flex-wrap: wrap;
             gap: 12px;
+            padding: 11px 14px;
             margin-top: 8px;
-        }
-        .sp-decision-ok {
-            background: #ECFDF5;
-            border: 1px solid #A7F3D0;
-        }
-        .sp-decision-err {
-            background: #FEF2F2;
-            border: 1px solid #FECACA;
-        }
-        .sp-empty {
-            border: 1px dashed #CBD5E1;
-            border-radius: 12px;
-            background: #FFFFFF;
-            padding: 28px 24px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg);
+        }}
+        .lp-empty-box {{
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--surface);
+            padding: 36px 24px;
             text-align: center;
-            margin-top: 8px;
-        }
-        .sp-empty-title {
-            font-size: 1.05rem;
-            font-weight: 600;
-            color: #0F172A;
-            margin-bottom: 6px;
-        }
-        .sp-empty-desc {
-            font-size: 0.88rem;
-            color: #64748B;
-            max-width: 680px;
-            margin: 0 auto 16px auto;
-        }
-        .sp-steps {
-            display: flex;
-            justify-content: center;
-            flex-wrap: wrap;
-            gap: 12px;
-        }
-        .sp-step {
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 8px;
-            padding: 8px 14px;
-            font-size: 0.82rem;
-            color: #334155;
-            font-weight: 500;
-        }
+            color: var(--muted);
+            font-size: 0.86rem;
+        }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -460,79 +564,105 @@ def _clean_barrier_label(status_text: str) -> str:
     return txt
 
 
-def _plate_badge_html(plate_text: str) -> str:
-    safe = html.escape(plate_text or "?")
-    return f'<span class="sp-plate">{safe}</span>'
+def _plate_code_html(plate_text: str) -> str:
+    return f'<span class="lp-plate">{html.escape(plate_text or "?")}</span>'
 
 
-def _status_pill_html(status_text: str, barrier_open: bool, is_waiting: bool = False) -> str:
+def _status_dot_html(status_text: str, barrier_open: bool, is_waiting: bool = False) -> str:
     clean = _clean_barrier_label(status_text)
     if is_waiting or "Chờ qua vạch" in clean:
-        cls = "sp-pill-warn"
+        dot_color = "var(--warn)"
     elif barrier_open:
-        cls = "sp-pill-ok"
+        dot_color = "var(--ok)"
     else:
-        cls = "sp-pill-err"
-    return f'<span class="sp-pill {cls}">{html.escape(clean)}</span>'
-
-
-def _kpi_card_html(label: str, value: str, sub: str = "", value_color: str = "#0F172A") -> str:
-    sub_html = f'<div class="sp-kpi-sub">{html.escape(sub)}</div>' if sub else ""
+        dot_color = "var(--err)"
     return (
-        f'<div class="sp-kpi">'
-        f'<div class="sp-kpi-label">{html.escape(label)}</div>'
-        f'<div class="sp-kpi-val" style="color:{html.escape(value_color)};">{html.escape(value)}</div>'
-        f'{sub_html}'
-        f'</div>'
+        f'<span class="lp-status-inline">'
+        f'<span class="lp-dot" style="background:{dot_color};"></span>'
+        f'<span style="color:var(--fg);font-weight:500;">{html.escape(clean)}</span>'
+        f'</span>'
     )
 
 
-def _occupancy_bar_html(label: str, parked: int, capacity: int) -> str:
-    cap = max(1, int(capacity))
-    pk = max(0, int(parked))
-    free = max(0, cap - pk)
-    pct = min(100.0, (pk / cap) * 100.0)
-    if pct >= 90.0:
-        fill = "#DC2626"
-    elif pct >= 75.0:
-        fill = "#D97706"
-    else:
-        fill = "#059669"
-    return (
-        f'<div class="sp-occ-row">'
-        f'<div class="sp-occ-meta">'
-        f'<span><strong>{html.escape(label)}</strong> · Còn trống <strong>{free}/{cap}</strong></span>'
-        f'<span>Đang gửi: {pk}</span>'
-        f'</div>'
-        f'<div class="sp-occ-track"><div class="sp-occ-fill" style="width:{pct:.1f}%;background:{fill};"></div></div>'
-        f'</div>'
-    )
-
-
-def _render_header(ai_ready: bool) -> None:
-    ai_pill = (
-        '<span class="sp-pill sp-pill-ok">● AI sẵn sàng</span>'
-        if ai_ready
-        else '<span class="sp-pill sp-pill-warn">● Thiếu weights</span>'
-    )
+def _render_top_bar(ai_ready: bool) -> None:
+    dot_color = "var(--ok)" if ai_ready else "var(--warn)"
+    status_label = "Sẵn sàng" if ai_ready else "Thiếu weights"
     st.markdown(
         f"""
-        <div class="sp-header">
-            <div>
-                <div class="sp-brand-title">SmartPark VN</div>
-                <div class="sp-brand-sub">Hệ thống Quản lý Bãi đỗ xe Thông minh &amp; Nhận diện Biển số 4 góc (Camera cố định)</div>
+        <div class="lp-topbar">
+            <div class="lp-title-row">
+                <span class="lp-title">Kiểm soát bãi đỗ xe</span>
+                <span class="lp-crumb">/ Cổng 01</span>
             </div>
-            <div class="sp-header-pills">
-                {ai_pill}
-                <span class="sp-pill sp-pill-neutral">YOLO11-Seg · ByteTrack · VN-ALPR</span>
-            </div>
+            <span class="lp-status-inline">
+                <span class="lp-dot" style="background:{dot_color};"></span>
+                <span>{html.escape(status_label)}</span>
+            </span>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
-def _render_training_dashboard() -> None:
+def _render_metric_strip(items: list[tuple[str, str, str, str]]) -> None:
+    """Render a flat bordered horizontal strip of metrics: (label, value, sub, color)."""
+    cells: list[str] = []
+    for label, value, sub, color in items:
+        sub_html = f'<div class="lp-strip-sub">{html.escape(sub)}</div>' if sub else ""
+        style = f"color:{html.escape(color)};" if color else ""
+        cells.append(
+            f'<div class="lp-strip-cell">'
+            f'<div class="lp-strip-lbl">{html.escape(label)}</div>'
+            f'<div class="lp-strip-val" style="{style}">{html.escape(value)}</div>'
+            f'{sub_html}'
+            f'</div>'
+        )
+    st.markdown(f'<div class="lp-strip">{"".join(cells)}</div>', unsafe_allow_html=True)
+
+
+def _render_capacity_bar(label: str, parked: int, capacity: int) -> str:
+    cap = max(1, int(capacity))
+    pk = max(0, int(parked))
+    free = max(0, cap - pk)
+    pct = min(100.0, (pk / cap) * 100.0)
+    fill = "var(--err)" if pct >= 90.0 else ("var(--warn)" if pct >= 75.0 else "var(--ok)")
+    return (
+        f'<div class="lp-bar-row">'
+        f'<div class="lp-bar-meta">'
+        f'<span>{html.escape(label)} · Còn trống <strong style="color:var(--fg);">{free}/{cap}</strong></span>'
+        f'<span>Đang gửi {pk}</span>'
+        f'</div>'
+        f'<div class="lp-bar-track"><div class="lp-bar-fill" style="width:{pct:.1f}%;background:{fill};"></div></div>'
+        f'</div>'
+    )
+
+
+def _render_html_table(
+    headers: list[str],
+    rows: list[list[str]],
+    align_right_cols: set[int] | None = None,
+) -> None:
+    """Render a hairline HTML table matching Linear/Vercel aesthetics in both Dark & Light modes."""
+    right_cols = align_right_cols or set()
+    ths = "".join(
+        f'<th class="{"lp-num" if idx in right_cols else ""}">{html.escape(h)}</th>'
+        for idx, h in enumerate(headers)
+    )
+    trs: list[str] = []
+    for row in rows:
+        tds = "".join(
+            f'<td class="{"lp-num" if idx in right_cols else ""}">{cell}</td>'
+            for idx, cell in enumerate(row)
+        )
+        trs.append(f"<tr>{tds}</tr>")
+    st.markdown(
+        f'<div class="lp-table-wrap"><table class="lp-table"><thead><tr>{ths}</tr></thead>'
+        f'<tbody>{"".join(trs)}</tbody></table></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_training_dashboard(dark_mode: bool) -> None:
     df_seg = _load_training_csv(PLATE_REPORT_DIR / "results.csv")
     df_char = _load_training_csv(CHAR_REPORT_DIR / "results.csv")
 
@@ -541,52 +671,53 @@ def _render_training_dashboard() -> None:
         return
 
     with st.container(border=True):
-        st.markdown('<div class="sp-section-label">Tổng quan Huấn luyện 80 Epochs (Google Colab GPU L4)</div>', unsafe_allow_html=True)
-        cards: list[str] = []
+        st.markdown('<div class="lp-heading">Tổng quan huấn luyện 80 epochs (Google Colab L4)</div>', unsafe_allow_html=True)
+        items: list[tuple[str, str, str, str]] = []
         if df_seg is not None and not df_seg.empty:
             last_seg = df_seg.iloc[-1]
-            cards.append(
-                _kpi_card_html(
+            items.append(
+                (
                     "Model 1 · Box mAP@50",
                     f"{float(last_seg.get('metrics/mAP50(B)', 0.0)) * 100:.2f}%",
-                    f"Precision {float(last_seg.get('metrics/precision(B)', 0.0)) * 100:.2f}% · Recall {float(last_seg.get('metrics/recall(B)', 0.0)) * 100:.2f}%",
-                    "#2563EB",
+                    f"P {float(last_seg.get('metrics/precision(B)', 0.0)) * 100:.2f}% · R {float(last_seg.get('metrics/recall(B)', 0.0)) * 100:.2f}%",
+                    "",
                 )
             )
-            cards.append(
-                _kpi_card_html(
+            items.append(
+                (
                     "Model 1 · Mask mAP@50",
                     f"{float(last_seg.get('metrics/mAP50(M)', 0.0)) * 100:.2f}%",
-                    f"mAP@50-95: Box {float(last_seg.get('metrics/mAP50-95(B)', 0.0)) * 100:.1f}% / Mask {float(last_seg.get('metrics/mAP50-95(M)', 0.0)) * 100:.1f}%",
-                    "#059669",
+                    f"mAP@50-95: {float(last_seg.get('metrics/mAP50-95(B)', 0.0)) * 100:.1f}% / {float(last_seg.get('metrics/mAP50-95(M)', 0.0)) * 100:.1f}%",
+                    "",
                 )
             )
         if df_char is not None and not df_char.empty:
             last_char = df_char.iloc[-1]
             peak_map50 = float(df_char["metrics/mAP50(B)"].max()) if "metrics/mAP50(B)" in df_char else 0.0
-            cards.append(
-                _kpi_card_html(
+            items.append(
+                (
                     "Model 2 · OCR mAP@50",
                     f"{float(last_char.get('metrics/mAP50(B)', 0.0)) * 100:.2f}%",
-                    f"Precision {float(last_char.get('metrics/precision(B)', 0.0)) * 100:.2f}% · Recall {float(last_char.get('metrics/recall(B)', 0.0)) * 100:.2f}%",
-                    "#2563EB",
+                    f"P {float(last_char.get('metrics/precision(B)', 0.0)) * 100:.2f}% · R {float(last_char.get('metrics/recall(B)', 0.0)) * 100:.2f}%",
+                    "",
                 )
             )
-            cards.append(
-                _kpi_card_html(
+            items.append(
+                (
                     "Model 2 · Đỉnh mAP@50",
                     f"{peak_map50 * 100:.2f}%",
                     f"30 ký tự VN · mAP@50-95 {float(last_char.get('metrics/mAP50-95(B)', 0.0)) * 100:.2f}%",
-                    "#059669",
+                    "",
                 )
             )
-        if cards:
-            st.markdown(f'<div class="sp-kpi-grid-4">{"".join(cards)}</div>', unsafe_allow_html=True)
+        if items:
+            _render_metric_strip(items)
 
+    palette = ["#60A5FA", "#34D399", "#71717A"] if dark_mode else ["#18181B", "#2563EB", "#A1A1AA"]
     ch1, ch2 = st.columns(2, gap="medium")
     with ch1:
         with st.container(border=True):
-            st.markdown('<div class="sp-section-label">Model 1 · Tách 4 góc biển số (YOLO11n-seg)</div>', unsafe_allow_html=True)
+            st.markdown('<div class="lp-heading">Model 1 · Phân đoạn 4 góc (YOLO11n-seg)</div>', unsafe_allow_html=True)
             if df_seg is not None and "epoch" in df_seg.columns:
                 seg_cols = [c for c in ("metrics/mAP50(B)", "metrics/mAP50-95(B)", "val/box_loss") if c in df_seg.columns]
                 seg_plot = df_seg.set_index("epoch")[seg_cols].rename(
@@ -596,11 +727,10 @@ def _render_training_dashboard() -> None:
                         "val/box_loss": "Val Box Loss",
                     }
                 )
-                colors = ["#2563EB", "#10B981", "#94A3B8"][: len(seg_plot.columns)]
-                st.line_chart(seg_plot, color=colors, **_STRETCH_KW)
+                st.line_chart(seg_plot, color=palette[: len(seg_plot.columns)], **_STRETCH_KW)
     with ch2:
         with st.container(border=True):
-            st.markdown('<div class="sp-section-label">Model 2 · Nhận diện 30 ký tự VN (YOLO11n)</div>', unsafe_allow_html=True)
+            st.markdown('<div class="lp-heading">Model 2 · Nhận diện 30 ký tự (YOLO11n)</div>', unsafe_allow_html=True)
             if df_char is not None and "epoch" in df_char.columns:
                 char_cols = [c for c in ("metrics/mAP50(B)", "metrics/mAP50-95(B)", "val/box_loss") if c in df_char.columns]
                 char_plot = df_char.set_index("epoch")[char_cols].rename(
@@ -610,8 +740,7 @@ def _render_training_dashboard() -> None:
                         "val/box_loss": "Val Box Loss",
                     }
                 )
-                colors = ["#2563EB", "#10B981", "#94A3B8"][: len(char_plot.columns)]
-                st.line_chart(char_plot, color=colors, **_STRETCH_KW)
+                st.line_chart(char_plot, color=palette[: len(char_plot.columns)], **_STRETCH_KW)
 
 
 def _render_quick_ablation(
@@ -624,7 +753,7 @@ def _render_quick_ablation(
     plate_weight_path: Path,
     char_weight_path: Path,
 ) -> None:
-    st.markdown('<div class="sp-section-label">So sánh hiệu quả Kéo phẳng 4 góc (Perspective Warp)</div>', unsafe_allow_html=True)
+    st.markdown('<div class="lp-heading">So sánh hiệu quả kéo phẳng 4 góc</div>', unsafe_allow_html=True)
     sample_img_path = SAMPLES_DIR / "sample_frame.png"
     c_up, c_btn = st.columns([2.6, 1.0])
     with c_up:
@@ -636,7 +765,12 @@ def _render_quick_ablation(
     with c_btn:
         st.write("")
         st.write("")
-        run_ab = st.button("Chạy so sánh", type="primary", disabled=not ((ab_upload is not None) or sample_img_path.exists()), **_STRETCH_KW)
+        run_ab = st.button(
+            "Chạy so sánh",
+            type="primary",
+            disabled=not ((ab_upload is not None) or sample_img_path.exists()),
+            **_STRETCH_KW,
+        )
 
     if run_ab:
         if cv2 is None:
@@ -669,37 +803,48 @@ def _render_quick_ablation(
         res_no_warp = pipeline.process_image(img_bgr, enable_warp=False, enable_enhancement=False)
         res_warp = pipeline.process_image(img_bgr, enable_warp=True, enable_enhancement=False)
 
-        rows = []
+        rows: list[list[str]] = []
         max_n = max(len(res_no_warp.plates), len(res_warp.plates))
         for i in range(max_n):
             p_no = res_no_warp.plates[i] if i < len(res_no_warp.plates) else None
             p_yes = res_warp.plates[i] if i < len(res_warp.plates) else None
             rows.append(
-                {
-                    "Biển #": i + 1,
-                    "OCR Thường": p_no.ocr.formatted_text if p_no else "-",
-                    "Conf (Thường)": round(p_no.ocr.confidence, 3) if p_no else 0.0,
-                    "Độ nét (Thường)": round(p_no.sharpness, 1) if p_no else 0.0,
-                    "OCR Kéo phẳng 4 góc": p_yes.ocr.formatted_text if p_yes else "-",
-                    "Conf (4 góc)": round(p_yes.ocr.confidence, 3) if p_yes else 0.0,
-                    "Độ nét (4 góc)": round(p_yes.sharpness, 1) if p_yes else 0.0,
-                    "Hợp lệ VN": "Đạt" if (p_yes and p_yes.ocr.is_valid) else "Chưa đạt",
-                }
+                [
+                    html.escape(str(i + 1)),
+                    _plate_code_html(p_no.ocr.formatted_text if p_no else "-"),
+                    html.escape(f"{p_no.ocr.confidence:.3f}" if p_no else "0.000"),
+                    html.escape(f"{p_no.sharpness:.1f}" if p_no else "0.0"),
+                    _plate_code_html(p_yes.ocr.formatted_text if p_yes else "-"),
+                    html.escape(f"{p_yes.ocr.confidence:.3f}" if p_yes else "0.000"),
+                    html.escape(f"{p_yes.sharpness:.1f}" if p_yes else "0.0"),
+                    _status_dot_html("Đạt chuẩn VN" if (p_yes and p_yes.ocr.is_valid) else "Chưa đạt", bool(p_yes and p_yes.ocr.is_valid)),
+                ]
             )
         if rows:
-            st.dataframe(pd.DataFrame(rows), hide_index=True, **_STRETCH_KW)
+            _render_html_table(
+                headers=[
+                    "Biển",
+                    "OCR thường",
+                    "Conf (thường)",
+                    "Độ nét (thường)",
+                    "OCR kéo phẳng",
+                    "Conf (4 góc)",
+                    "Độ nét (4 góc)",
+                    "Đánh giá",
+                ],
+                rows=rows,
+                align_right_cols={2, 3, 5, 6},
+            )
         else:
             st.info("Không phát hiện biển số nào trong ảnh.")
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="SmartPark VN · Bãi đỗ xe Thông minh",
-        page_icon="🅿️",
+        page_title="Kiểm soát bãi đỗ xe · Cổng 01",
         layout="wide",
         initial_sidebar_state="expanded",
     )
-    _inject_custom_css()
 
     config = _load_config()
     models_cfg = config.get("models", {})
@@ -713,21 +858,30 @@ def main() -> None:
     ai_ready = plate_weight_path.exists() and char_weight_path.exists()
 
     with st.sidebar:
-        st.markdown("### Cấu hình Hệ thống")
-        sidebar_pill = (
-            '<span class="sp-pill sp-pill-ok">● Mô hình AI sẵn sàng</span>'
-            if ai_ready
-            else '<span class="sp-pill sp-pill-warn">● Thiếu file weights</span>'
+        theme_choice = st.radio(
+            "Giao diện",
+            options=["Tối", "Sáng"],
+            index=0,
+            horizontal=True,
         )
-        st.markdown(sidebar_pill, unsafe_allow_html=True)
-        st.write("")
+        dark_mode = theme_choice == "Tối"
 
-        st.markdown("**Sức chứa bãi xe**")
+        dot_color = "#22C55E" if ai_ready else "#F59E0B"
+        status_txt = "Sẵn sàng" if ai_ready else "Thiếu weights"
+        st.markdown(
+            f'<div class="lp-status-inline" style="margin:2px 0 12px 0;">'
+            f'<span class="lp-dot" style="background:{dot_color};"></span>'
+            f'<span>Mô hình AI: {html.escape(status_txt)}</span>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("**Sức chứa**")
         c_cap1, c_cap2 = st.columns(2)
         cap_moto = c_cap1.number_input("Xe máy", min_value=1, max_value=5000, value=int(park_cfg_raw.get("capacity_motorcycle", 50)), step=5)
         cap_car = c_cap2.number_input("Ô tô", min_value=1, max_value=2000, value=int(park_cfg_raw.get("capacity_car", 20)), step=5)
 
-        st.markdown("**Đơn giá vé lượt (VNĐ)**")
+        st.markdown("**Giá vé lượt (đ)**")
         c_fee1, c_fee2 = st.columns(2)
         fee_moto = c_fee1.number_input("Xe máy (đ)", min_value=0, max_value=500000, value=int(park_cfg_raw.get("fee_motorcycle_vnd", 5000)), step=1000)
         fee_car = c_fee2.number_input("Ô tô (đ)", min_value=0, max_value=2000000, value=int(park_cfg_raw.get("fee_car_vnd", 30000)), step=5000)
@@ -738,41 +892,40 @@ def main() -> None:
             index=1,
             horizontal=True,
             format_func=lambda x: f"{x}x",
-            help="2x–3x nhảy khung hình để tăng tốc độ gấp 2–3 lần trên CPU mà vẫn giữ độ chính xác tại cổng bãi xe.",
+            help="2x–3x nhảy khung hình để tăng tốc độ gấp 2–3 lần trên CPU.",
         )
 
         with st.expander("Vé tháng & Cảnh báo", expanded=False):
             monthly_text = st.text_area(
-                "Biển số Vé tháng (mỗi dòng 1 biển)",
+                "Biển số vé tháng (mỗi dòng 1 biển)",
                 value="29C-272.23\n59L2-760.74",
                 height=78,
             )
             blacklist_text = st.text_area(
-                "Danh sách Cảnh báo / Khóa barie",
+                "Danh sách cảnh báo (khóa barie)",
                 value="",
                 height=64,
                 placeholder="VD: 51A-999.99",
             )
 
-        with st.expander("Camera & AI nâng cao", expanded=False):
+        with st.expander("Cài đặt camera & AI", expanded=False):
             force_2line = st.checkbox(
-                "Chỉ nhận biển 2 dòng (Bãi xe máy)",
+                "Chỉ nhận biển 2 dòng (xe máy)",
                 value=bool(park_cfg_raw.get("force_2line", False)),
-                help="Bật nếu bãi chỉ có xe máy; tắt nếu có cả ô tô biển dài 1 dòng.",
             )
-            enable_warp = st.checkbox("Kéo phẳng 4 góc (Perspective Warp)", value=True)
-            enable_enhancement = st.checkbox("Tăng cường sáng CLAHE (Hầm tối)", value=False)
+            enable_warp = st.checkbox("Kéo phẳng 4 góc", value=True)
+            enable_enhancement = st.checkbox("Tăng cường sáng CLAHE", value=False)
             invert_direction = st.checkbox(
-                "Đảo chiều Vào / Ra (IN ↔ OUT)",
+                "Đảo chiều Vào / Ra",
                 value=bool(cnt_cfg.get("invert_direction", False)),
             )
             ocr_choice = st.selectbox(
                 "Backend OCR",
                 options=["yolo_char", "fast_plate_ocr"],
-                format_func=lambda x: "YOLO Char Det (Khuyên dùng)" if x == "yolo_char" else "Fast-Plate-OCR (ONNX)",
+                format_func=lambda x: "YOLO Char Det" if x == "yolo_char" else "Fast-Plate-OCR",
             )
             min_sharpness = st.slider(
-                "Độ nét tối thiểu (Laplacian)",
+                "Độ nét tối thiểu",
                 min_value=0.0,
                 max_value=50.0,
                 value=float(vote_cfg.get("min_sharpness", 12.0)),
@@ -786,9 +939,11 @@ def main() -> None:
                 step=0.05,
             )
             line_y_ratio = st.slider("Vị trí vạch cổng (Y %)", 0.20, 0.90, float(cnt_cfg.get("line_y_ratio", 0.62)), 0.02)
-            veh_conf = st.slider("Ngưỡng Vehicle Detection", 0.15, 0.85, float(det_cfg.get("vehicle_conf", 0.35)), 0.05)
-            plate_conf = st.slider("Ngưỡng Plate Seg", 0.15, 0.85, float(det_cfg.get("plate_conf", 0.35)), 0.05)
-            char_conf = st.slider("Ngưỡng OCR Ký tự", 0.15, 0.85, float(det_cfg.get("char_conf", 0.35)), 0.05)
+            veh_conf = st.slider("Ngưỡng phát hiện xe", 0.15, 0.85, float(det_cfg.get("vehicle_conf", 0.35)), 0.05)
+            plate_conf = st.slider("Ngưỡng tách biển", 0.15, 0.85, float(det_cfg.get("plate_conf", 0.35)), 0.05)
+            char_conf = st.slider("Ngưỡng đọc ký tự", 0.15, 0.85, float(det_cfg.get("char_conf", 0.35)), 0.05)
+
+    _inject_theme_css(dark_mode=dark_mode)
 
     parking_cfg_obj = ParkingConfig(
         capacity_motorcycle=int(cap_moto),
@@ -814,20 +969,20 @@ def main() -> None:
     config["models"]["plate_seg_model"] = str(plate_weight_path)
     config["models"]["char_det_model"] = str(char_weight_path)
 
-    _render_header(ai_ready=ai_ready)
+    _render_top_bar(ai_ready=ai_ready)
 
     tab_vid, tab_img, tab_eval = st.tabs(
         [
-            "Giám sát Cổng (Video)",
-            "Kiểm tra Ảnh (4 bước)",
-            "Hiệu năng & Đánh giá",
+            "Giám sát cổng",
+            "Kiểm tra ảnh",
+            "Đánh giá mô hình",
         ]
     )
 
     with tab_vid:
         sample_vid_path = SAMPLES_DIR / "test_1.mp4"
         with st.container(border=True):
-            c_up, c_opt, c_btn = st.columns([2.3, 1.1, 0.9], gap="medium")
+            c_up, c_opt, c_btn = st.columns([2.4, 1.2, 0.9], gap="medium")
             with c_up:
                 uploaded_vid = st.file_uploader(
                     "Video camera cổng (.mp4, .avi, .mov)",
@@ -840,7 +995,6 @@ def main() -> None:
                     max_value=20000,
                     value=0,
                     step=50,
-                    help="Trên Web Cloud CPU nên thử 150–300 frame trước để xem nhanh.",
                 )
                 use_sample_vid = False
                 if sample_vid_path.exists():
@@ -849,7 +1003,7 @@ def main() -> None:
                 st.write("")
                 st.write("")
                 run_video_clicked = st.button(
-                    "Phân tích Video",
+                    "Bắt đầu phân tích",
                     type="primary",
                     disabled=not (uploaded_vid is not None or use_sample_vid),
                     **_STRETCH_KW,
@@ -877,11 +1031,11 @@ def main() -> None:
                     out_csv = run_out_dir / "traffic_plates.csv"
                     crops_dir = run_out_dir / "crops"
 
-                    progress_bar = st.progress(0, text="Đang khởi tạo mô hình và phân tích camera cổng...")
+                    progress_bar = st.progress(0, text="Đang phân tích luồng video...")
 
                     def _on_progress(curr: int, total: int) -> None:
                         pct = min(100, int((curr / max(total, 1)) * 100))
-                        progress_bar.progress(pct, text=f"Đang xử lý frame {curr}/{total}...")
+                        progress_bar.progress(pct, text=f"Đang xử lý khung hình {curr}/{total}...")
 
                     try:
                         pipeline = _get_configured_pipeline(
@@ -909,39 +1063,36 @@ def main() -> None:
                             draw_hud=False,
                             parking_config=parking_cfg_obj,
                         )
-                        progress_bar.progress(100, text="Hoàn tất phân tích camera cổng!")
+                        progress_bar.progress(100, text="Hoàn tất phân tích.")
                         st.session_state["last_video_result"] = vid_res
                     except Exception as exc:
                         st.error(f"Lỗi khi xử lý video: {exc}")
 
-        if "last_video_result" not in st.session_state:
-            st.markdown(
-                """
-                <div class="sp-empty">
-                    <div class="sp-empty-title">Sẵn sàng giám sát cổng bãi đỗ xe</div>
-                    <div class="sp-empty-desc">
-                        Tải lên video camera cố định hoặc tick <strong>Dùng video mẫu (test_1.mp4)</strong> ở thanh trên rồi bấm <strong>Phân tích Video</strong> để theo dõi lưu lượng Vào/Ra, đếm chỗ trống và tự động đóng mở barie theo biển số.
-                    </div>
-                    <div class="sp-steps">
-                        <div class="sp-step">1 · Chọn video cổng</div>
-                        <div class="sp-step">2 · Theo dõi IN/OUT &amp; Biển số</div>
-                        <div class="sp-step">3 · Xuất biên bản &amp; Tính phí</div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        else:
-            vid_res = st.session_state["last_video_result"]
-            totals = vid_res.totals
-            stats = getattr(vid_res, "parking_stats", {}) or {}
-            parking_records = getattr(vid_res, "parking_records", []) or []
-            unrecognized_records = getattr(vid_res, "unrecognized_records", []) or []
+        vid_res = st.session_state.get("last_video_result")
+        totals = vid_res.totals if vid_res is not None else {}
+        stats = (getattr(vid_res, "parking_stats", {}) or {}) if vid_res is not None else {}
+        parking_records = (getattr(vid_res, "parking_records", []) or []) if vid_res is not None else []
+        unrecognized_records = (getattr(vid_res, "unrecognized_records", []) or []) if vid_res is not None else []
 
-            col_vid, col_panel = st.columns([1.85, 1.0], gap="medium")
-            with col_vid:
-                with st.container(border=True):
-                    st.markdown('<div class="sp-section-label">Luồng Camera Cổng</div>', unsafe_allow_html=True)
+        col_cam, col_rail = st.columns([1.9, 1.0], gap="medium")
+        with col_cam:
+            with st.container(border=True):
+                if vid_res is None:
+                    st.markdown(
+                        """
+                        <div class="lp-viewport">
+                            <div class="lp-cam-tag">
+                                <span class="lp-dot" style="background:#71717A;"></span>
+                                <span>CAM-01 · STANDBY</span>
+                            </div>
+                            <div class="lp-standby-msg">
+                                Chưa có luồng video. Tải lên video cổng hoặc chọn mẫu <strong>test_1.mp4</strong> ở trên để bắt đầu.
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                else:
                     vid_file = Path(vid_res.output_video_path)
                     if vid_file.exists():
                         if not getattr(vid_res, "is_h264", True):
@@ -952,7 +1103,7 @@ def main() -> None:
                         st.video(str(vid_file))
                         c_info, c_dl = st.columns([2.2, 1.0])
                         c_info.caption(
-                            f"Đã xử lý {vid_res.total_frames} khung hình · Stride {getattr(vid_res, 'frame_stride', 1)}x · {vid_res.processing_fps:.1f} FPS"
+                            f"{vid_res.total_frames} khung hình · {getattr(vid_res, 'frame_stride', 1)}x · {vid_res.processing_fps:.1f} FPS"
                         )
                         c_dl.download_button(
                             "Tải video (.mp4)",
@@ -962,64 +1113,71 @@ def main() -> None:
                             **_STRETCH_KW,
                         )
 
-            with col_panel:
-                with st.container(border=True):
-                    st.markdown('<div class="sp-section-label">Giám sát Trực tiếp</div>', unsafe_allow_html=True)
-                    kpi_html = "".join(
-                        [
-                            _kpi_card_html("Tổng lượt", str(totals.get("total", 0))),
-                            _kpi_card_html("Vào (IN)", str(totals.get("in", 0)), value_color="#059669"),
-                            _kpi_card_html("Ra (OUT)", str(totals.get("out", 0)), value_color="#2563EB"),
-                        ]
-                    )
-                    st.markdown(f'<div class="sp-kpi-grid">{kpi_html}</div>', unsafe_allow_html=True)
-
-                    cap_m = int(stats.get("capacity_motorcycle", cap_moto))
-                    parked_m = int(stats.get("parked_moto", 0))
-                    cap_c = int(stats.get("capacity_car", cap_car))
-                    parked_c = int(stats.get("parked_car", 0))
-                    st.markdown(
-                        _occupancy_bar_html("Xe máy", parked_m, cap_m)
-                        + _occupancy_bar_html("Ô tô", parked_c, cap_c),
-                        unsafe_allow_html=True,
-                    )
-
-                    summary_html = "".join(
-                        [
-                            _kpi_card_html("Biển hợp lệ", str(stats.get("recognized_unique_plates", 0))),
-                            _kpi_card_html("Doanh thu cổng", f"{int(stats.get('total_revenue_vnd', 0)):,} đ", value_color="#0F172A"),
-                        ]
-                    )
-                    st.markdown(f'<div class="sp-kpi-grid-2">{summary_html}</div>', unsafe_allow_html=True)
-                    st.caption(
-                        f"Qua vạch: Xe máy {totals.get('motorcycle', 0)} · Ô tô {totals.get('car', 0)} · Bus/Tải {totals.get('bus', 0) + totals.get('truck', 0)}"
-                    )
-
-                    if parking_records:
-                        st.markdown('<div class="sp-section-label" style="margin-top:10px;">Lượt xe gần nhất</div>', unsafe_allow_html=True)
-                        feed_items: list[str] = []
-                        for rec in reversed(parking_records[-4:]):
-                            pill = _status_pill_html(
-                                rec["barrier_status"],
-                                bool(rec["barrier_open"]),
-                                is_waiting=(rec["direction"] == "-"),
-                            )
-                            feed_items.append(
-                                f'<div class="sp-feed-item">'
-                                f'<div class="sp-feed-left"><span class="sp-uid">{html.escape(rec["vehicle_id"])}</span>{_plate_badge_html(rec["plate_text"])}</div>'
-                                f'{pill}'
-                                f'</div>'
-                            )
-                        st.markdown("".join(feed_items), unsafe_allow_html=True)
-
+        with col_rail:
             with st.container(border=True):
-                st.markdown('<div class="sp-section-label">Danh sách Phương tiện &amp; Trạng thái Barie</div>', unsafe_allow_html=True)
+                st.markdown('<div class="lp-heading">Thống kê cổng</div>', unsafe_allow_html=True)
+                _render_metric_strip(
+                    [
+                        ("Tổng lượt", str(totals.get("total", 0)), "", ""),
+                        ("Vào", str(totals.get("in", 0)), "", "var(--ok)"),
+                        ("Ra", str(totals.get("out", 0)), "", ""),
+                    ]
+                )
+
+                cap_m = int(stats.get("capacity_motorcycle", cap_moto))
+                parked_m = int(stats.get("parked_moto", 0))
+                cap_c = int(stats.get("capacity_car", cap_car))
+                parked_c = int(stats.get("parked_car", 0))
+                st.markdown(
+                    _render_capacity_bar("Xe máy", parked_m, cap_m)
+                    + _render_capacity_bar("Ô tô", parked_c, cap_c),
+                    unsafe_allow_html=True,
+                )
+
+                _render_metric_strip(
+                    [
+                        ("Biển hợp lệ", str(stats.get("recognized_unique_plates", 0)), "", ""),
+                        ("Doanh thu", f"{int(stats.get('total_revenue_vnd', 0)):,} đ", "", ""),
+                    ]
+                )
+                st.caption(
+                    f"Qua vạch: Xe máy {totals.get('motorcycle', 0)} · Ô tô {totals.get('car', 0)} · "
+                    f"Bus/Tải {totals.get('bus', 0) + totals.get('truck', 0)}"
+                )
+
+                st.markdown('<div class="lp-divider"></div>', unsafe_allow_html=True)
+                st.markdown('<div class="lp-heading">Sự kiện gần nhất</div>', unsafe_allow_html=True)
+                if parking_records:
+                    ev_rows: list[str] = []
+                    for rec in reversed(parking_records[-4:]):
+                        dot = _status_dot_html(
+                            rec["barrier_status"],
+                            bool(rec["barrier_open"]),
+                            is_waiting=(rec["direction"] == "-"),
+                        )
+                        ev_rows.append(
+                            f'<div class="lp-event-row">'
+                            f'<div style="display:flex;align-items:center;gap:8px;">'
+                            f'<span class="lp-uid">{html.escape(rec["vehicle_id"])}</span>'
+                            f'{_plate_code_html(rec["plate_text"])}'
+                            f'</div>'
+                            f'{dot}'
+                            f'</div>'
+                        )
+                    st.markdown("".join(ev_rows), unsafe_allow_html=True)
+                else:
+                    st.caption("Chưa có lượt xe nào.")
+
+        if vid_res is not None:
+            sub_log, sub_crops, sub_fee = st.tabs(["Lịch sử xe", "Ảnh biển số", "Tính phí nhanh"])
+
+            with sub_log:
                 csv_file = Path(vid_res.csv_path)
                 t_col1, t_col2, t_col3 = st.columns([2.2, 1.1, 0.8])
                 with t_col1:
                     search_query = st.text_input(
-                        "Tìm biển số hoặc Mã xe",
-                        placeholder="VD: 29C, 59P2, XE-01...",
+                        "Tìm biển số hoặc mã xe",
+                        placeholder="Tìm biển số hoặc mã xe (VD: 29C, XE-01)...",
                         label_visibility="collapsed",
                     )
                 with t_col2:
@@ -1030,96 +1188,106 @@ def main() -> None:
                 with t_col3:
                     if csv_file.exists():
                         st.download_button(
-                            "Tải CSV",
+                            "Xuất CSV",
                             data=csv_file.read_bytes(),
                             file_name="parking_gate_report.csv",
                             mime="text/csv",
                             **_STRETCH_KW,
                         )
 
-                if parking_records:
-                    df_disp = pd.DataFrame(parking_records)
-                    if search_query.strip():
-                        q_norm = normalize_plate_key(search_query)
-                        q_lower = search_query.strip().lower()
-                        mask = (
-                            df_disp["plate_text"].str.lower().str.contains(q_lower, na=False)
-                            | df_disp["clean_plate"].str.contains(q_norm, na=False)
-                            | df_disp["vehicle_id"].str.lower().str.contains(q_lower, na=False)
-                        )
-                        df_disp = df_disp[mask]
-
-                    clean_table = pd.DataFrame(
-                        {
-                            "Mã xe": df_disp["vehicle_id"],
-                            "Biển số": df_disp["plate_text"],
-                            "Loại xe": df_disp["vehicle_type_vi"],
-                            "Lượt": df_disp["direction"].map({"IN": "Vào (IN)", "OUT": "Ra (OUT)"}).fillna("Chưa qua vạch"),
-                            "Thời điểm": df_disp["event_time_sec"].map(lambda s: f"{float(s):.1f}s"),
-                            "Loại vé": df_disp["ticket_type"],
-                            "Phí (VNĐ)": df_disp["fee_vnd"].map(lambda v: f"{int(v):,} đ" if int(v) > 0 else "0 đ"),
-                            "Trạng thái Barie": df_disp["barrier_status"].map(_clean_barrier_label),
-                        }
-                    )
-                    st.dataframe(
-                        clean_table,
-                        hide_index=True,
-                        column_config={
-                            "Mã xe": st.column_config.TextColumn(width="small"),
-                            "Biển số": st.column_config.TextColumn(width="small"),
-                            "Loại xe": st.column_config.TextColumn(width="small"),
-                            "Lượt": st.column_config.TextColumn(width="small"),
-                            "Thời điểm": st.column_config.TextColumn(width="small"),
-                            "Loại vé": st.column_config.TextColumn(width="small"),
-                            "Phí (VNĐ)": st.column_config.TextColumn(width="small"),
-                            "Trạng thái Barie": st.column_config.TextColumn(width="medium"),
-                        },
-                        **_STRETCH_KW,
-                    )
-
-                    plates_with_crops = [
-                        r for r in df_disp.to_dict("records")
-                        if r.get("crop_path") and Path(r["crop_path"]).exists()
+                filtered_records = list(parking_records)
+                if filtered_records and search_query.strip():
+                    q_norm = normalize_plate_key(search_query)
+                    q_lower = search_query.strip().lower()
+                    filtered_records = [
+                        r for r in filtered_records
+                        if (q_lower in r["plate_text"].lower())
+                        or (q_norm and q_norm in r["clean_plate"])
+                        or (q_lower in r["vehicle_id"].lower())
                     ]
-                    if plates_with_crops:
-                        st.markdown('<div class="sp-section-label" style="margin-top:12px;">Ảnh biển số sắc nét theo Mã xe</div>', unsafe_allow_html=True)
-                        cols = st.columns(min(4, len(plates_with_crops)))
-                        for i, rec in enumerate(plates_with_crops):
-                            with cols[i % len(cols)]:
-                                st.image(
-                                    rec["crop_path"],
-                                    caption=f"{rec['vehicle_id']} · {rec['plate_text']} ({rec['vehicle_type_vi']})",
-                                    **_STRETCH_KW,
-                                )
+
+                if filtered_records:
+                    dir_map = {"IN": "Vào", "OUT": "Ra"}
+                    table_rows = [
+                        [
+                            f'<span class="lp-uid">{html.escape(r["vehicle_id"])}</span>',
+                            _plate_code_html(r["plate_text"]),
+                            html.escape(r["vehicle_type_vi"]),
+                            html.escape(dir_map.get(r["direction"], "Chưa qua vạch")),
+                            html.escape(f"{float(r['event_time_sec']):.1f}s"),
+                            html.escape(r["ticket_type"]),
+                            html.escape(f"{int(r['fee_vnd']):,} đ" if int(r["fee_vnd"]) > 0 else "0 đ"),
+                            _status_dot_html(
+                                r["barrier_status"],
+                                bool(r["barrier_open"]),
+                                is_waiting=(r["direction"] == "-"),
+                            ),
+                        ]
+                        for r in filtered_records
+                    ]
+                    _render_html_table(
+                        headers=["Mã xe", "Biển số", "Loại xe", "Lượt", "Thời điểm", "Loại vé", "Phí", "Barie"],
+                        rows=table_rows,
+                        align_right_cols={4, 6},
+                    )
                 else:
                     st.info("Chưa có biển số nào đạt đủ tiêu chuẩn hợp lệ VN và độ nét ở lượt chạy này.")
 
                 if show_unrecognized and unrecognized_records:
-                    st.markdown('<div class="sp-section-label" style="margin-top:12px;">Xe chưa đọc rõ biển</div>', unsafe_allow_html=True)
-                    df_unk = pd.DataFrame(unrecognized_records)
-                    st.dataframe(
-                        pd.DataFrame(
-                            {
-                                "Mã tạm": df_unk["vehicle_id"],
-                                "Loại xe": df_unk["vehicle_type_vi"],
-                                "Chuỗi tạm": df_unk["plate_text"].replace("", "(Không thấy biển)"),
-                                "Số phiếu": df_unk["votes"],
-                                "Độ nét": df_unk["sharpness"],
-                            }
-                        ),
-                        hide_index=True,
-                        **_STRETCH_KW,
+                    st.markdown('<div class="lp-heading" style="margin-top:14px;">Xe chưa đọc rõ biển</div>', unsafe_allow_html=True)
+                    unk_rows = [
+                        [
+                            f'<span class="lp-uid">{html.escape(str(r["vehicle_id"]))}</span>',
+                            html.escape(str(r["vehicle_type_vi"])),
+                            html.escape(str(r["plate_text"] or "Không thấy biển")),
+                            html.escape(str(r["votes"])),
+                            html.escape(str(r["sharpness"])),
+                        ]
+                        for r in unrecognized_records
+                    ]
+                    _render_html_table(
+                        headers=["Mã tạm", "Loại xe", "Chuỗi tạm", "Số phiếu", "Độ nét"],
+                        rows=unk_rows,
+                        align_right_cols={3, 4},
                     )
 
-                with st.expander("Thông số kỹ thuật (Track IDs, Votes, Confidence, Sharpness)", expanded=False):
+                with st.expander("Chi tiết kỹ thuật (Track IDs, Votes, Confidence, Sharpness)", expanded=False):
                     if parking_records:
-                        df_tech = pd.DataFrame(parking_records)[
-                            ["vehicle_id", "plate_text", "track_ids", "votes", "confidence", "sharpness"]
+                        tech_rows = [
+                            [
+                                f'<span class="lp-uid">{html.escape(r["vehicle_id"])}</span>',
+                                _plate_code_html(r["plate_text"]),
+                                html.escape(str(r["track_ids"])),
+                                html.escape(str(r["votes"])),
+                                html.escape(f"{float(r['confidence']):.3f}"),
+                                html.escape(f"{float(r['sharpness']):.1f}"),
+                            ]
+                            for r in parking_records
                         ]
-                        st.dataframe(df_tech, hide_index=True, **_STRETCH_KW)
+                        _render_html_table(
+                            headers=["Mã xe", "Biển số", "Track IDs", "Votes", "Confidence", "Sharpness"],
+                            rows=tech_rows,
+                            align_right_cols={3, 4, 5},
+                        )
 
-            with st.container(border=True):
-                st.markdown('<div class="sp-section-label">Tra cứu &amp; Tính phí Mở Barie nhanh</div>', unsafe_allow_html=True)
+            with sub_crops:
+                plates_with_crops = [
+                    r for r in parking_records
+                    if r.get("crop_path") and Path(r["crop_path"]).exists()
+                ]
+                if plates_with_crops:
+                    cols = st.columns(min(4, len(plates_with_crops)))
+                    for i, rec in enumerate(plates_with_crops):
+                        with cols[i % len(cols)]:
+                            st.image(
+                                rec["crop_path"],
+                                caption=f"{rec['vehicle_id']} · {rec['plate_text']} · {rec['vehicle_type_vi']}",
+                                **_STRETCH_KW,
+                            )
+                else:
+                    st.info("Chưa có ảnh biển số sắc nét nào được lưu.")
+
+            with sub_fee:
                 plate_options = sorted({r["plate_text"] for r in parking_records}) if parking_records else []
                 s1, s2, s3, s4 = st.columns([2.0, 1.4, 1.0, 1.0])
                 with s1:
@@ -1147,7 +1315,7 @@ def main() -> None:
                 with s3:
                     sim_hours = st.number_input("Số giờ gửi", min_value=1, max_value=72, value=1, step=1)
                 with s4:
-                    sim_dir = st.selectbox("Hướng cổng", options=["OUT", "IN"], format_func=lambda x: "Xe RA" if x == "OUT" else "Xe VÀO")
+                    sim_dir = st.selectbox("Hướng cổng", options=["OUT", "IN"], format_func=lambda x: "Xe ra" if x == "OUT" else "Xe vào")
 
                 norm_sim = normalize_vn_plate(sim_plate_input, vehicle_class=sim_veh)
                 display_plate = norm_sim.formatted_text or sim_plate_input
@@ -1159,17 +1327,16 @@ def main() -> None:
                     config=parking_cfg_obj,
                     duration_sec=float(sim_hours) * 3600.0,
                 )
-                banner_cls = "sp-decision-ok" if sim_gate["barrier_open"] else "sp-decision-err"
-                pill_html = _status_pill_html(sim_gate["barrier_status"], bool(sim_gate["barrier_open"]))
+                dot_decision = _status_dot_html(sim_gate["barrier_status"], bool(sim_gate["barrier_open"]))
                 st.markdown(
                     f"""
-                    <div class="sp-decision-banner {banner_cls}">
+                    <div class="lp-decision">
                         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                            {_plate_badge_html(display_plate)}
-                            <span class="sp-pill sp-pill-neutral">{html.escape(sim_gate['ticket_type'])}</span>
-                            <span style="font-size:0.9rem;color:#334155;">Phí gửi xe: <strong>{int(sim_gate['fee_vnd']):,} đ</strong></span>
+                            {_plate_code_html(display_plate)}
+                            <span style="font-size:0.85rem;color:var(--muted);">{html.escape(sim_gate['ticket_type'])}</span>
+                            <span style="font-size:0.86rem;color:var(--fg);">Phí gửi: <strong>{int(sim_gate['fee_vnd']):,} đ</strong></span>
                         </div>
-                        {pill_html}
+                        {dot_decision}
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -1181,15 +1348,15 @@ def main() -> None:
             col_up, col_dir, col_smp = st.columns([2.4, 1.1, 1.1], gap="medium")
             with col_up:
                 uploaded_imgs = st.file_uploader(
-                    "Tải lên 1 hoặc nhiều ảnh cổng (.jpg, .png, .webp)",
+                    "Tải lên ảnh cổng (.jpg, .png, .webp)",
                     type=["jpg", "jpeg", "png", "webp"],
                     accept_multiple_files=True,
                 )
             with col_dir:
                 img_gate_dir = st.selectbox(
-                    "Chiều kiểm tra Barie",
+                    "Chiều kiểm tra",
                     options=["OUT", "IN"],
-                    format_func=lambda x: "Xe RA (Tính phí)" if x == "OUT" else "Xe VÀO bãi",
+                    format_func=lambda x: "Xe ra (tính phí)" if x == "OUT" else "Xe vào",
                 )
             with col_smp:
                 st.write("")
@@ -1201,11 +1368,8 @@ def main() -> None:
         if not (uploaded_imgs or use_sample_img):
             st.markdown(
                 """
-                <div class="sp-empty">
-                    <div class="sp-empty-title">Kiểm thử nhận diện biển số qua 4 bước hình học</div>
-                    <div class="sp-empty-desc">
-                        Tải ảnh phương tiện hoặc tick <strong>Dùng ảnh mẫu (sample_frame.png)</strong> để xem polygon 4 góc, so sánh ảnh crop thường vs kéo phẳng phối cảnh và kiểm tra trạng thái mở barie.
-                    </div>
+                <div class="lp-empty-box">
+                    Tải ảnh phương tiện hoặc tick <strong>Dùng ảnh mẫu (sample_frame.png)</strong> ở trên để kiểm tra tách 4 góc, kéo phẳng phối cảnh và đọc biển số.
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1255,8 +1419,8 @@ def main() -> None:
                         with st.container(border=True):
                             st.markdown(
                                 f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">'
-                                f'<strong>{html.escape(img_name)}</strong>'
-                                f'<span class="sp-pill sp-pill-info">{res.latency_ms:.1f} ms</span>'
+                                f'<strong style="font-size:0.9rem;">{html.escape(img_name)}</strong>'
+                                f'<span class="lp-uid">{res.latency_ms:.1f} ms</span>'
                                 f'</div>',
                                 unsafe_allow_html=True,
                             )
@@ -1264,7 +1428,7 @@ def main() -> None:
                             with col_main:
                                 st.image(
                                     _bgr_to_rgb(res.annotated_bgr),
-                                    caption="Ảnh gốc + Polygon 4 góc & Kết quả OCR",
+                                    caption="Ảnh gốc và kết quả polygon 4 góc",
                                     **_STRETCH_KW,
                                 )
 
@@ -1282,39 +1446,38 @@ def main() -> None:
                                         sharpness=plate.sharpness,
                                         min_sharpness=min_sharpness,
                                     )
-                                    with st.container(border=True):
-                                        valid_pill = (
-                                            '<span class="sp-pill sp-pill-ok">Hợp lệ VN</span>'
-                                            if plate.ocr.is_valid
-                                            else '<span class="sp-pill sp-pill-warn">Chưa khớp mẫu VN</span>'
-                                        )
-                                        gate_pill = _status_pill_html(gate["barrier_status"], bool(gate["barrier_open"]))
-                                        st.markdown(
-                                            f'<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">'
-                                            f'<div style="display:flex;align-items:center;gap:8px;">'
-                                            f'<span class="sp-uid">#{idx}</span>{_plate_badge_html(plate.ocr.formatted_text or "?")}{valid_pill}'
-                                            f'</div>'
-                                            f'{gate_pill}'
-                                            f'</div>',
-                                            unsafe_allow_html=True,
-                                        )
-                                        st.caption(
-                                            f"{translate_plate_type(plate.plate_type)} · {gate['ticket_type']} · Conf {plate.ocr.confidence:.2f} · Độ nét {plate.sharpness:.1f}"
-                                        )
-                                        c1, c2 = st.columns(2)
-                                        with c1:
-                                            st.image(_bgr_to_rgb(plate.raw_crop), caption="Crop gốc", **_STRETCH_KW)
-                                        with c2:
-                                            st.image(_bgr_to_rgb(plate.enhanced_plate), caption="Kéo phẳng 4 góc", **_STRETCH_KW)
+                                    gate_dot = _status_dot_html(gate["barrier_status"], bool(gate["barrier_open"]))
+                                    valid_txt = "Hợp lệ VN" if plate.ocr.is_valid else "Chưa khớp mẫu VN"
+                                    st.markdown(
+                                        f'<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--border);margin-bottom:6px;">'
+                                        f'<div style="display:flex;align-items:center;gap:8px;">'
+                                        f'<span class="lp-uid">#{idx}</span>'
+                                        f'{_plate_code_html(plate.ocr.formatted_text or "?")}'
+                                        f'<span style="font-size:0.78rem;color:var(--muted);">{valid_txt}</span>'
+                                        f'</div>'
+                                        f'{gate_dot}'
+                                        f'</div>',
+                                        unsafe_allow_html=True,
+                                    )
+                                    st.caption(
+                                        f"{translate_plate_type(plate.plate_type)} · {gate['ticket_type']} · Conf {plate.ocr.confidence:.2f} · Độ nét {plate.sharpness:.1f}"
+                                    )
+                                    c1, c2 = st.columns(2)
+                                    with c1:
+                                        st.image(_bgr_to_rgb(plate.raw_crop), caption="Ảnh gốc", **_STRETCH_KW)
+                                    with c2:
+                                        st.image(_bgr_to_rgb(plate.enhanced_plate), caption="Kéo phẳng 4 góc", **_STRETCH_KW)
+                                    if idx < len(res.plates):
+                                        st.markdown('<div class="lp-divider"></div>', unsafe_allow_html=True)
 
     with tab_eval:
-        _render_training_dashboard()
+        _render_training_dashboard(dark_mode=dark_mode)
 
         sub_plots, sub_ab, sub_cli = st.tabs(
             [
-                "Biểu đồ & Ảnh Validation",
-                "So sánh Kéo phẳng 4 góc",
-                "Báo cáo Ablation CLI",
+                "Biểu đồ & Validation",
+                "So sánh kéo phẳng 4 góc",
+                "Ablation CLI",
             ]
         )
 
@@ -1322,7 +1485,7 @@ def main() -> None:
             g1, g2 = st.columns(2, gap="medium")
             with g1:
                 with st.container(border=True):
-                    st.markdown('<div class="sp-section-label">Model 1 · YOLO11n-seg</div>', unsafe_allow_html=True)
+                    st.markdown('<div class="lp-heading">Model 1 · YOLO11n-seg</div>', unsafe_allow_html=True)
                     seg_val = PLATE_REPORT_DIR / "val_batch1_pred.jpg"
                     if seg_val.exists():
                         st.image(str(seg_val), caption="Dự đoán phân đoạn biển số (Validation)", **_STRETCH_KW)
@@ -1331,7 +1494,7 @@ def main() -> None:
                     _render_svg(PLATE_REPORT_DIR / "confusion_matrix_normalized.svg", "Confusion Matrix Model 1")
             with g2:
                 with st.container(border=True):
-                    st.markdown('<div class="sp-section-label">Model 2 · YOLO11n OCR</div>', unsafe_allow_html=True)
+                    st.markdown('<div class="lp-heading">Model 2 · YOLO11n OCR</div>', unsafe_allow_html=True)
                     char_val = CHAR_REPORT_DIR / "val_batch0_pred.jpg"
                     if char_val.exists():
                         st.image(str(char_val), caption="Dự đoán 30 ký tự VN (Validation)", **_STRETCH_KW)
